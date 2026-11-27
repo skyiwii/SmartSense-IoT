@@ -31,7 +31,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cl.smartsense.smartsenseiot.domain.model.Actuator
+import cl.smartsense.smartsenseiot.domain.model.OperationMode
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,8 +51,14 @@ fun TestModeScreen(
     onBackClick: () -> Unit,
     iotViewModel: IoTViewModel = viewModel()
 ) {
-    val deviceState by iotViewModel.deviceState.collectAsState()
-    val activeTests by iotViewModel.activeTests.collectAsState()
+    val deviceState by iotViewModel.deviceState.collectAsStateWithLifecycle()
+    val activeTests by iotViewModel.activeTests.collectAsStateWithLifecycle()
+    val testsEnabled = deviceState.isConnected && deviceState.operationMode == OperationMode.TEST
+
+    // Al entrar se activa el modo PRUEBA en el dispositivo (apaga todos los actuadores).
+    LaunchedEffect(deviceState.isConnected) {
+        if (deviceState.isConnected) iotViewModel.setOperationMode(OperationMode.TEST)
+    }
 
     Column(
         modifier = Modifier
@@ -97,7 +106,11 @@ fun TestModeScreen(
                     modifier = Modifier.size(28.dp)
                 )
                 Text(
-                    text = "Utiliza estas pruebas para comprobar cada actuador de forma individual. Cada prueba dura 3 segundos.",
+                    text = if (deviceState.isConnected) {
+                        "Comprueba cada actuador por separado. El dispositivo lo enciende 3 segundos y lo apaga solo, aunque se corte la conexión."
+                    } else {
+                        "Conecta un dispositivo para ejecutar pruebas."
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .padding(horizontal = 8.dp),
@@ -124,7 +137,8 @@ fun TestModeScreen(
                     subtitle = "Prueba del indicador de estado normal",
                     icon = { Icon(Icons.Default.Lightbulb, contentDescription = null, tint = Color(0xFF00E719), modifier = Modifier.size(28.dp)) },
                     isRunning = activeTests.greenLed,
-                    onStart = { iotViewModel.testActuator(TestActuator.GREEN_LED) }
+                    enabled = testsEnabled,
+                    onStart = { iotViewModel.testActuator(Actuator.GREEN_LED) }
                 )
                 TestDivider()
                 TestActuatorRow(
@@ -132,7 +146,8 @@ fun TestModeScreen(
                     subtitle = "Prueba del indicador de alerta",
                     icon = { Icon(Icons.Default.Lightbulb, contentDescription = null, tint = Color(0xFFFF1010), modifier = Modifier.size(28.dp)) },
                     isRunning = activeTests.redLed,
-                    onStart = { iotViewModel.testActuator(TestActuator.RED_LED) }
+                    enabled = testsEnabled,
+                    onStart = { iotViewModel.testActuator(Actuator.RED_LED) }
                 )
                 TestDivider()
                 TestActuatorRow(
@@ -140,7 +155,8 @@ fun TestModeScreen(
                     subtitle = "Prueba de la alarma sonora",
                     icon = { Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = AppColors.Primary, modifier = Modifier.size(28.dp)) },
                     isRunning = activeTests.buzzer,
-                    onStart = { iotViewModel.testActuator(TestActuator.BUZZER) }
+                    enabled = testsEnabled,
+                    onStart = { iotViewModel.testActuator(Actuator.BUZZER) }
                 )
             }
         }
@@ -161,7 +177,7 @@ fun TestModeScreen(
                     modifier = Modifier.size(28.dp)
                 )
                 Text(
-                    text = "Las pruebas son simuladas en la aplicación y todavía no controlan un Arduino físico.",
+                    text = "Al salir del modo PRUEBA (o si se pierde la conexión) el dispositivo vuelve a operar con normalidad.",
                     modifier = Modifier.padding(start = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Bold,
@@ -178,6 +194,7 @@ private fun TestActuatorRow(
     subtitle: String,
     icon: @Composable () -> Unit,
     isRunning: Boolean,
+    enabled: Boolean,
     onStart: () -> Unit
 ) {
     Row(
@@ -207,7 +224,7 @@ private fun TestActuatorRow(
         }
         Button(
             onClick = onStart,
-            enabled = !isRunning,
+            enabled = enabled && !isRunning,
             colors = ButtonDefaults.buttonColors(
                 containerColor = AppColors.Primary,
                 contentColor = AppColors.Background

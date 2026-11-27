@@ -1,0 +1,107 @@
+rules_version = '2';
+
+// =====================================================================
+// SmartSense IoT - Reglas de seguridad de Cloud Firestore
+// Publicar en: Consola de Firebase > Firestore Database > Reglas.
+//
+// - Denegar por defecto: todo lo que no se permite explícitamente se rechaza.
+// - Cada usuario solo accede a sus propios datos (usuarios/{uid}/...).
+// - Solo cuentas con el CORREO VERIFICADO acceden a los datos (excepto crear su perfil al registrarse).
+// - Un dispositivo solo puede estar vinculado a una cuenta (registro_dispositivos).
+// - Se validan tipos y rangos para impedir datos manipulados o basura.
+// ISO/IEC 27001 A.5.15 (control de acceso), A.8.3 (restricción de acceso a la información).
+// =====================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedInAs(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function isVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedInAs(uid) && isVerified();
+    }
+
+    function optionalNumberIn(data, field, low, high) {
+      return !(field in data) || data[field] == null ||
+             (data[field] is number && data[field] >= low && data[field] <= high);
+    }
+
+    function validMeasurement(d) {
+      return d.keys().hasOnly(['temperature', 'humidity', 'luminosity', 'timestamp', 'fromDeviceBuffer']) &&
+             d.timestamp is int &&
+             optionalNumberIn(d, 'temperature', -40, 125) &&
+             optionalNumberIn(d, 'humidity', 0, 100) &&
+             optionalNumberIn(d, 'luminosity', 0, 100);
+    }
+
+    function validConfiguration(d) {
+      return d.keys().hasOnly(['warningTemperature', 'criticalTemperature', 'humidityThreshold',
+                               'luminosityThreshold', 'greenLedEnabled', 'redLedEnabled',
+                               'buzzerEnabled', 'updatedAt']) &&
+             d.warningTemperature is number && d.criticalTemperature is number &&
+             d.criticalTemperature > d.warningTemperature &&
+             d.humidityThreshold >= 0 && d.humidityThreshold <= 100 &&
+             d.luminosityThreshold >= 0 && d.luminosityThreshold <= 100 &&
+             d.greenLedEnabled is bool && d.redLedEnabled is bool && d.buzzerEnabled is bool;
+    }
+
+    // Perfil del usuario: el rol no puede auto-asignarse a otro valor que "usuario".
+    match /usuarios/{uid} {
+      allow read, delete: if isOwner(uid);
+      // El perfil se crea al registrarse, antes de verificar el correo.
+      allow create, update: if isSignedInAs(uid) &&
+                               request.resource.data.keys().hasOnly(['nombre', 'correo', 'rol', 'creado']) &&
+                               request.resource.data.rol == 'usuario';
+
+      match /configuracion/{docId} {
+        allow read, delete: if isOwner(uid);
+        allow write: if isOwner(uid) && docId == 'umbrales' && validConfiguration(request.resource.data);
+      }
+
+      match /dispositivos/{deviceId} {
+        allow read, delete: if isOwner(uid);
+        allow write: if isOwner(uid) &&
+                        request.resource.data.keys().hasOnly(['nombre', 'ultimaConexion']);
+
+        match /historial/{measurementId} {
+          allow read, delete: if isOwner(uid);
+          allow write: if isOwner(uid) && validMeasurement(request.resource.data);
+        }
+
+        match /mediciones/{docId} {
+          allow read: if isOwner(uid);
+          allow write: if isOwner(uid) && docId == 'actual' && validMeasurement(request.resource.data);
+        }
+
+        match /actuadores/{docId} {
+          allow read: if isOwner(uid);
+          allow write: if isOwner(uid) && docId == 'actual' &&
+                          request.resource.data.keys().hasOnly(['greenLedOn', 'redLedOn', 'buzzerOn', 'mode', 'timestamp']) &&
+                          request.resource.data.mode in ['AUTO', 'MANUAL', 'TEST'];
+        }
+      }
+    }
+
+    // Propiedad de dispositivos: un documento por dispositivo con su dueño.
+    // Leer un documento ajeno se niega: así la app sabe que pertenece a otra cuenta.
+    match /registro_dispositivos/{deviceId} {
+      allow get: if isVerified() && (resource == null || resource.data.owner == request.auth.uid);
+      allow create: if isVerified() &&
+                       request.resource.data.keys().hasOnly(['owner', 'nombre', 'registrado']) &&
+                       request.resource.data.owner == request.auth.uid;
+      allow update: if isVerified() && resource.data.owner == request.auth.uid &&
+                       request.resource.data.owner == request.auth.uid;
+      allow delete: if isVerified() && resource.data.owner == request.auth.uid;
+    }
+
+    // Cualquier otra ruta (incluida la antigua "dispositivos/simulador_1") queda bloqueada.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

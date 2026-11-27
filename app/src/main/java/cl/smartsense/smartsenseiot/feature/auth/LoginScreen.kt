@@ -4,7 +4,6 @@ package cl.smartsense.smartsenseiot.feature.auth
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -22,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,11 +35,10 @@ import cl.smartsense.smartsenseiot.core.designsystem.theme.AppColors
 
 @Composable
 fun LoginScreen(
-    onLoginClick: () -> Unit,
     onRegisterClick: () -> Unit = {},
-    onGuestClick: () -> Unit = {},
     authViewModel: AuthViewModel = viewModel()
 ) {
+    // El acceso como invitado se eliminó: todo acceso a datos requiere autenticación (ISO/IEC 27001 A.8.5).
     val uiState by authViewModel.uiState.collectAsState()
 
     Column(
@@ -124,6 +122,21 @@ fun LoginScreen(
             )
         }
 
+        uiState.infoMessage?.let { message ->
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = message,
+                color = AppColors.Success,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+
+        if (uiState.needsEmailVerification) {
+            TextButton(onClick = authViewModel::onResendVerificationClick, enabled = !uiState.isLoading) {
+                Text("Reenviar correo de verificación", color = AppColors.Primary, fontWeight = FontWeight.Bold)
+            }
+        }
+
         Spacer(modifier = Modifier.height(18.dp))
 
         Button(
@@ -151,47 +164,8 @@ fun LoginScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(28.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(1.dp)
-                    .background(AppColors.SurfaceElevated)
-            )
-            Text(
-                text = "  ○  ",
-                color = AppColors.TextPrimary
-            )
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(1.dp)
-                    .background(AppColors.SurfaceElevated)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Button(
-            onClick = onGuestClick,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AppColors.Surface,
-                contentColor = AppColors.TextPrimary
-            )
-        ) {
-            Text(
-                "Continuar como Invitado",
-                fontWeight = FontWeight.Bold
-            )
+        TextButton(onClick = authViewModel::onForgotPasswordClick, enabled = !uiState.isLoading) {
+            Text("¿Olvidaste tu contraseña?", color = AppColors.TextSecondary)
         }
 
         Spacer(modifier = Modifier.weight(1f))

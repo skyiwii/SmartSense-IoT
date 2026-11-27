@@ -13,3 +13,7 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Binario de pruebas del firmware
+arduino/test/host_emulator
+arduino/test/host_emulator.exe

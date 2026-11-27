@@ -1,10 +1,12 @@
-
 package cl.smartsense.smartsenseiot.feature.auth
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cl.smartsense.smartsenseiot.core.logging.SecureLog
 import cl.smartsense.smartsenseiot.data.repository.FirebaseAuthRepository
+import cl.smartsense.smartsenseiot.domain.auth.CredentialPolicy
 import cl.smartsense.smartsenseiot.domain.repository.AuthRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,75 +20,47 @@ class RegisterViewModel(
     private val _uiState = MutableStateFlow(RegisterUiState())
     val uiState: StateFlow<RegisterUiState> = _uiState.asStateFlow()
 
-    fun onNameChange(value: String) {
-        _uiState.update {
-            it.copy(name = value, errorMessage = null)
-        }
-    }
+    fun onNameChange(value: String) = _uiState.update { it.copy(name = value.take(60), errorMessage = null) }
 
-    fun onEmailChange(value: String) {
-        _uiState.update {
-            it.copy(email = value, errorMessage = null)
-        }
-    }
+    fun onEmailChange(value: String) = _uiState.update { it.copy(email = value.take(254), errorMessage = null) }
 
-    fun onPasswordChange(value: String) {
-        _uiState.update {
-            it.copy(password = value, errorMessage = null)
-        }
-    }
+    fun onPasswordChange(value: String) = _uiState.update { it.copy(password = value.take(128), errorMessage = null) }
 
-    fun onConfirmPasswordChange(value: String) {
-        _uiState.update {
-            it.copy(confirmPassword = value, errorMessage = null)
-        }
-    }
+    fun onConfirmPasswordChange(value: String) =
+        _uiState.update { it.copy(confirmPassword = value.take(128), errorMessage = null) }
 
     fun onRegisterClick() {
         val state = _uiState.value
+        if (state.isLoading) return
 
-        when {
-            state.name.isBlank() ->
-                setError("Ingresa tu nombre.")
+        val error = CredentialPolicy.validateName(state.name)
+            ?: CredentialPolicy.validateEmail(state.email)
+            ?: CredentialPolicy.validateNewPassword(state.password, state.confirmPassword, state.email)
 
-            state.email.isBlank() ||
-                    !state.email.contains("@") ||
-                    !state.email.substringAfter("@").contains(".") ->
-                setError("Ingresa un correo electrónico válido.")
-
-            state.password.length < 6 ->
-                setError("La contraseña debe tener al menos 6 caracteres.")
-
-            state.password != state.confirmPassword ->
-                setError("Las contraseñas no coinciden.")
-
-            else -> register(state.name, state.email, state.password)
+        if (error != null) {
+            _uiState.update { it.copy(errorMessage = error) }
+            return
         }
+        register(state.name.trim(), state.email.trim(), state.password)
     }
 
-    private fun register(
-        name: String,
-        email: String,
-        password: String
-    ) {
+    private fun register(name: String, email: String, password: String) {
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(isLoading = true, errorMessage = null)
-            }
-
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
                 authRepository.register(name, email, password)
-
                 _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        isRegistered = true
-                    )
+                    it.copy(isLoading = false, isRegistered = true, password = "", confirmPassword = "")
                 }
-            } catch (exception: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SecureLog.w(TAG, "Registro fallido", e)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
+                        password = "",
+                        confirmPassword = "",
                         errorMessage = "No se pudo completar el registro. Comprueba la conexión e inténtalo nuevamente."
                     )
                 }
@@ -94,9 +68,7 @@ class RegisterViewModel(
         }
     }
 
-    private fun setError(message: String) {
-        _uiState.update {
-            it.copy(errorMessage = message)
-        }
+    companion object {
+        private const val TAG = "RegisterViewModel"
     }
 }

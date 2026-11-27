@@ -2,44 +2,51 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Bluetooth para Android 12 o superior -->
+    <!--
+        Permisos mínimos necesarios (ISO/IEC 27001 A.8.2 / mínimo privilegio).
+        Android 12+ (API 31): permisos Bluetooth específicos; la búsqueda NO usa ubicación.
+    -->
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
-        android:usesPermissionFlags="neverForLocation" />
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <uses-permission
-        android:name="android.permission.BLUETOOTH_CONNECT" />
-
-    <uses-permission
-        android:name="android.permission.BLUETOOTH_ADVERTISE" />
-
-    <!-- Compatibilidad con Android 11 o anterior -->
+    <!-- Android 11 o anterior: permisos Bluetooth clásicos y ubicación (exigida por el sistema para BLE). -->
     <uses-permission
         android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
-
     <uses-permission
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
-
     <uses-permission
         android:name="android.permission.ACCESS_FINE_LOCATION"
         android:maxSdkVersion="30" />
 
-    <!-- Bluetooth LE como característica opcional -->
+    <!-- Firebase y detección de conectividad para la sincronización. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <uses-feature
         android:name="android.hardware.bluetooth_le"
         android:required="false" />
 
+    <!--
+        allowBackup=false: claves, credenciales de sesión y datos pendientes no se copian
+        a respaldos en la nube ni a otros equipos (protección de datos personales).
+    -->
     <application
-        android:allowBackup="true"
+        android:name=".SmartSenseApp"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.SmartSenseIoT">
+        android:theme="@style/Theme.SmartSenseIoT"
+        tools:targetApi="31">
 
         <activity
             android:name=".MainActivity"

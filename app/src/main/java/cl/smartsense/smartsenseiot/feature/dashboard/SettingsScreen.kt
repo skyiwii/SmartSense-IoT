@@ -49,7 +49,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cl.smartsense.smartsenseiot.core.designsystem.theme.AppColors
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import cl.smartsense.smartsenseiot.domain.model.IoTConfiguration
 
 private val SettingsCardShape = RoundedCornerShape(18.dp)
@@ -63,7 +71,8 @@ fun SettingsScreen(
     onBackClick: () -> Unit,
     iotViewModel: IoTViewModel
 ) {
-    val configuration by iotViewModel.configuration.collectAsState()
+    val configuration by iotViewModel.configuration.collectAsStateWithLifecycle()
+    val pairingConfigured by iotViewModel.pairingConfigured.collectAsStateWithLifecycle()
 
     var warningTemperature by remember { mutableFloatStateOf(30f) }
     var criticalTemperature by remember { mutableFloatStateOf(35f) }
@@ -433,6 +442,123 @@ fun SettingsScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(vertical = 4.dp)
             )
+        }
+
+        // Seguridad del enlace
+        SettingsSectionTitle(
+            title = "Seguridad del enlace",
+            subtitle = "Código de la etiqueta del dispositivo: lo autentica, cifra la comunicación y lo identifica."
+        )
+        PairingSecurityCard(
+            configured = pairingConfigured,
+            onSave = iotViewModel::savePairingCode,
+            onForget = iotViewModel::forgetPairing
+        )
+    }
+}
+
+@Composable
+private fun PairingSecurityCard(
+    configured: Boolean,
+    onSave: (String, (String?) -> Unit) -> Unit,
+    onForget: () -> Unit
+) {
+    var code by remember { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+    var feedbackIsError by remember { mutableStateOf(false) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = SettingsCardShape,
+        colors = CardDefaults.cardColors(containerColor = AppColors.Surface)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = if (configured) GreenColor else WarningColor,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = if (configured) "Código configurado (guardado cifrado en el teléfono)" else "Sin código de emparejamiento",
+                    modifier = Modifier.padding(start = 8.dp),
+                    color = AppColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            Text(
+                text = "Ingresa el código impreso en la etiqueta del dispositivo (en el Arduino es PAIRING_CODE " +
+                        "de config.h). Mínimo 10 caracteres con letras y números. Nunca se envía por Bluetooth.",
+                color = AppColors.TextSecondary,
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            OutlinedTextField(
+                value = code,
+                onValueChange = { code = it.take(64); feedback = null },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text(if (configured) "Nuevo código (opcional)" else "Código de emparejamiento") },
+                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                trailingIcon = {
+                    IconButton(onClick = { visible = !visible }) {
+                        Icon(
+                            imageVector = if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = "Mostrar u ocultar código",
+                            tint = AppColors.TextSecondary
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(14.dp)
+            )
+
+            feedback?.let {
+                Text(
+                    text = it,
+                    color = if (feedbackIsError) AppColors.Error else AppColors.Success,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            Button(
+                onClick = {
+                    saving = true
+                    onSave(code) { error ->
+                        saving = false
+                        feedbackIsError = error != null
+                        feedback = error ?: "Código guardado. Ve a Conexiones y busca tu dispositivo."
+                        if (error == null) code = ""
+                    }
+                },
+                enabled = !saving && code.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text(if (saving) "Protegiendo clave..." else "Guardar código", fontWeight = FontWeight.Bold)
+            }
+
+            if (configured) {
+                Button(
+                    onClick = {
+                        onForget()
+                        feedbackIsError = false
+                        feedback = "Dispositivo desvinculado de tu cuenta y de este teléfono."
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AppColors.SurfaceElevated,
+                        contentColor = AppColors.TextPrimary
+                    )
+                ) {
+                    Text("Desvincular dispositivo", fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }

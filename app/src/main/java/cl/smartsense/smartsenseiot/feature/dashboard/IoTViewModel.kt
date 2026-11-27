@@ -1,342 +1,105 @@
 package cl.smartsense.smartsenseiot.feature.dashboard
 
-import android.bluetooth.BluetoothDevice
-import android.content.Context
-import android.util.Log
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import cl.smartsense.smartsenseiot.data.bluetooth.BleCentralClient
+import cl.smartsense.smartsenseiot.core.logging.SecureLog
 import cl.smartsense.smartsenseiot.data.bluetooth.BleDiscoveredDevice
+import cl.smartsense.smartsenseiot.data.bluetooth.DeviceLinkController
+import cl.smartsense.smartsenseiot.data.bluetooth.DeviceLinkController.LinkEvent
+import cl.smartsense.smartsenseiot.data.bluetooth.protocol.AppCommand
+import cl.smartsense.smartsenseiot.data.bluetooth.protocol.DeviceMessage
+import cl.smartsense.smartsenseiot.data.bluetooth.protocol.SspCrypto
+import cl.smartsense.smartsenseiot.data.local.EncryptedMeasurementStore
+import cl.smartsense.smartsenseiot.data.local.LocalPreferences
 import cl.smartsense.smartsenseiot.data.repository.FirebaseIoTRepository
+import cl.smartsense.smartsenseiot.data.security.SecretStore
+import cl.smartsense.smartsenseiot.data.sync.MeasurementSyncManager
+import cl.smartsense.smartsenseiot.data.sync.SyncStatus
+import cl.smartsense.smartsenseiot.domain.model.Actuator
 import cl.smartsense.smartsenseiot.domain.model.ActuatorState
 import cl.smartsense.smartsenseiot.domain.model.ConnectionStatus
 import cl.smartsense.smartsenseiot.domain.model.IoTConfiguration
 import cl.smartsense.smartsenseiot.domain.model.IoTDeviceState
 import cl.smartsense.smartsenseiot.domain.model.OperationMode
 import cl.smartsense.smartsenseiot.domain.model.SensorReadings
-import com.google.firebase.firestore.ListenerRegistration
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import cl.smartsense.smartsenseiot.domain.repository.DeviceClaimResult
+import cl.smartsense.smartsenseiot.domain.repository.IoTRepository
+import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
-enum class TestActuator {
-    GREEN_LED,
-    RED_LED,
-    BUZZER
-}
-
+/** Pruebas activas en el modo PRUEBA (derivadas del estado real del dispositivo). */
 data class ActiveActuatorTests(
     val greenLed: Boolean = false,
     val redLed: Boolean = false,
     val buzzer: Boolean = false
 )
 
-class IoTViewModel(
-    private val iotRepository: FirebaseIoTRepository = FirebaseIoTRepository()
-) : ViewModel() {
+/**
+ * ViewModel principal del Controlador.
+ *
+ * Fuente de verdad del estado de sensores y actuadores: el DISPOSITIVO.
+ * La app envía comandos cifrados y refleja lo que el dispositivo confirma,
+ * de modo que la pantalla nunca muestra un estado que no ocurrió en el hardware.
+ */
+class IoTViewModel(application: Application) : AndroidViewModel(application) {
 
-    private var bleClient: BleCentralClient? = null
-
-    private val _discoveredDevices =
-        MutableStateFlow<List<BleDiscoveredDevice>>(emptyList())
-    val discoveredDevices: StateFlow<List<BleDiscoveredDevice>> =
-        _discoveredDevices.asStateFlow()
-
-    private val _bleStatus = MutableStateFlow("Bluetooth sin inicializar")
-    val bleStatus: StateFlow<String> = _bleStatus.asStateFlow()
+    private val auth = FirebaseAuth.getInstance()
+    private val repository: IoTRepository = FirebaseIoTRepository()
+    private val secretStore = SecretStore(application)
+    private val localPreferences = LocalPreferences(application)
+    private val link = DeviceLinkController(application, viewModelScope)
+    private val sync = MeasurementSyncManager(
+        context = application,
+        repository = repository,
+        store = EncryptedMeasurementStore(application),
+        scope = viewModelScope,
+        currentUid = { auth.currentUser?.takeIf { it.isEmailVerified }?.uid }
+    )
 
     private val _deviceState = MutableStateFlow(IoTDeviceState())
     val deviceState: StateFlow<IoTDeviceState> = _deviceState.asStateFlow()
 
+    val discoveredDevices: StateFlow<List<BleDiscoveredDevice>> = link.discoveredDevices
+    val scanning: StateFlow<Boolean> = link.scanning
+    val syncStatus: StateFlow<SyncStatus> = sync.status
+
+    private val _bleStatus = MutableStateFlow("Sin conexión")
+    val bleStatus: StateFlow<String> = _bleStatus.asStateFlow()
+
+    private val _configuration = MutableStateFlow(localPreferences.loadConfiguration())
+    val configuration: StateFlow<IoTConfiguration> = _configuration.asStateFlow()
+
+    private val _pairingConfigured = MutableStateFlow(secretStore.hasPairingKey())
+    val pairingConfigured: StateFlow<Boolean> = _pairingConfigured.asStateFlow()
+
     private val _activeTests = MutableStateFlow(ActiveActuatorTests())
     val activeTests: StateFlow<ActiveActuatorTests> = _activeTests.asStateFlow()
 
-    private val _configuration = MutableStateFlow(IoTConfiguration())
-    val configuration: StateFlow<IoTConfiguration> = _configuration.asStateFlow()
+    /** Mensajes breves para el usuario (resultado de comandos, errores). */
+    private val _userMessage = MutableStateFlow<String?>(null)
+    val userMessage: StateFlow<String?> = _userMessage.asStateFlow()
 
-    private val testJobs = mutableMapOf<TestActuator, Job>()
+    /** Nombre Bluetooth esperado ("SmartSense-XXXX"), calculado a partir del código de la etiqueta. */
+    private val _expectedDeviceName = MutableStateFlow(computeExpectedName())
+    val expectedDeviceName: StateFlow<String?> = _expectedDeviceName.asStateFlow()
 
-    private var sensorListener: ListenerRegistration? = null
-    private var actuatorListener: ListenerRegistration? = null
-    private var configurationListener: ListenerRegistration? = null
+    /** Resultado de vincular el dispositivo a la cuenta (null = aún no se comprueba). */
+    private val _ownership = MutableStateFlow<DeviceClaimResult?>(null)
+    val ownership: StateFlow<DeviceClaimResult?> = _ownership.asStateFlow()
 
-    private var automaticEvaluationJob: Job? = null
-    private var connectionTimeoutJob: Job? = null
+    private val _lastDevice = MutableStateFlow(secretStore.lastDevice())
+    val lastDevice: StateFlow<Pair<String, String>?> = _lastDevice.asStateFlow()
 
-    init {
-        loadConfiguration()
-    }
-
-    fun initializeBle(context: Context) {
-        if (bleClient != null) return
-
-        bleClient = BleCentralClient(
-            context = context.applicationContext,
-            onDeviceFound = { device ->
-                _discoveredDevices.update { current ->
-                    if (current.any { it.address == device.address }) {
-                        current.map {
-                            if (it.address == device.address) device else it
-                        }
-                    } else {
-                        current + device
-                    }
-                }
-            },
-            onStatusChanged = { status ->
-                _bleStatus.value = status
-
-                when {
-                    status.startsWith("Conectado; comprobando servicio SmartSense") -> {
-                        setConnectionStatus(ConnectionStatus.CONNECTING)
-                    }
-
-                    status.startsWith("Servicio SmartSense verificado") -> {
-                        connectionTimeoutJob?.cancel()
-                        connectionTimeoutJob = null
-                        setConnectionStatus(ConnectionStatus.CONNECTED)
-                    }
-
-                    status.startsWith("Dispositivo desconectado") ||
-                            status.startsWith("Conexión cancelada") ||
-                            status.startsWith("Error") ||
-                            status.startsWith("Falló") ||
-                            status.startsWith("No se pudo") ||
-                            status.startsWith("No se pudieron") ||
-                            status.startsWith("El dispositivo no ofrece") ||
-                            status.startsWith("Faltan características") ||
-                            status.startsWith("Tiempo de espera agotado") -> {
-                        connectionTimeoutJob?.cancel()
-                        connectionTimeoutJob = null
-                        setConnectionStatus(ConnectionStatus.DISCONNECTED)
-                    }
-                }
-            },
-            onSensorData = { data ->
-                if (isBleConnected()) {
-                    val values = data.split(",")
-
-                    if (values.size == 3) {
-                        val temperature = values[0].toFloatOrNull()
-                        val humidity = values[1].toFloatOrNull()
-                        val luminosity = values[2].toFloatOrNull()
-
-                        if (
-                            temperature != null &&
-                            humidity != null &&
-                            luminosity != null
-                        ) {
-                            val readings = SensorReadings(
-                                temperature = temperature,
-                                humidity = humidity,
-                                luminosity = luminosity,
-                                timestamp = System.currentTimeMillis()
-                            )
-
-                            updateSensorReadings(readings)
-                            publishSensorReadings(readings)
-                        }
-                    }
-                }
-            },
-            onActuatorState = { data ->
-                if (isBleConnected()) {
-                    val values = data.split(";")
-                        .mapNotNull { item ->
-                            val pair = item.split("=")
-                            if (pair.size == 2) {
-                                pair[0].trim() to pair[1].trim()
-                            } else {
-                                null
-                            }
-                        }
-                        .toMap()
-
-                    updateActuators(
-                        ActuatorState(
-                            greenLedOn = values["G"] == "1",
-                            redLedOn = values["R"] == "1",
-                            buzzerOn = values["B"] == "1"
-                        )
-                    )
-                }
-            }
-        )
-    }
-
-    private fun isBleConnected(): Boolean =
-        _deviceState.value.connectionStatus == ConnectionStatus.CONNECTED
-
-    fun startBleScan() {
-        _discoveredDevices.value = emptyList()
-        bleClient?.startScan()
-    }
-
-    fun stopBleScan() {
-        bleClient?.stopScan()
-    }
-
-    fun connectToDevice(device: BluetoothDevice, deviceName: String) {
-        if (
-            _deviceState.value.connectionStatus == ConnectionStatus.CONNECTING ||
-            _deviceState.value.connectionStatus == ConnectionStatus.CONNECTED
-        ) {
-            return
-        }
-
-        connectionTimeoutJob?.cancel()
-
-        _deviceState.update {
-            it.copy(
-                deviceName = deviceName,
-                connectionStatus = ConnectionStatus.CONNECTING
-            )
-        }
-
-        _bleStatus.value = "Conectando con $deviceName..."
-
-        val started = bleClient?.connect(device) ?: false
-
-        if (!started) {
-            _bleStatus.value = "No se pudo iniciar la conexión BLE"
-            setConnectionStatus(ConnectionStatus.DISCONNECTED)
-            return
-        }
-
-        connectionTimeoutJob = viewModelScope.launch {
-            delay(20_000L)
-
-            if (_deviceState.value.connectionStatus == ConnectionStatus.CONNECTING) {
-                _bleStatus.value =
-                    "Tiempo de espera agotado. Puedes volver a intentarlo."
-                bleClient?.disconnect()
-                setConnectionStatus(ConnectionStatus.DISCONNECTED)
-            }
-        }
-    }
-
-    fun sendActuatorCommand(actuators: ActuatorState): Boolean {
-        if (!isBleConnected()) return false
-
-        val command = "G=${if (actuators.greenLedOn) 1 else 0};" +
-                "R=${if (actuators.redLedOn) 1 else 0};" +
-                "B=${if (actuators.buzzerOn) 1 else 0}"
-
-        return bleClient?.sendActuatorCommand(command) ?: false
-    }
-
-    fun setOperationMode(mode: OperationMode) {
-        if (!isBleConnected()) {
-            automaticEvaluationJob?.cancel()
-            automaticEvaluationJob = null
-            return
-        }
-
-        _deviceState.update { it.copy(operationMode = mode) }
-
-        automaticEvaluationJob?.cancel()
-        automaticEvaluationJob = null
-
-        if (mode == OperationMode.AUTO) {
-            evaluateAutomaticRules(_deviceState.value.sensors)
-
-            automaticEvaluationJob = viewModelScope.launch {
-                while (isBleConnected()) {
-                    evaluateAutomaticRules(_deviceState.value.sensors)
-                    delay(1000L)
-                }
-            }
-        }
-    }
-
-    fun updateSensorReadings(readings: SensorReadings) {
-        if (!isBleConnected()) return
-
-        _deviceState.update {
-            it.copy(
-                sensors = readings,
-                lastMessageTimestamp = readings.timestamp
-            )
-        }
-
-        evaluateAutomaticRules(readings)
-    }
-
-    fun updateActuators(actuators: ActuatorState) {
-        if (!isBleConnected()) return
-
-        _deviceState.update { it.copy(actuators = actuators) }
-    }
-
-    private fun evaluateAutomaticRules(readings: SensorReadings) {
-        if (!isBleConnected()) return
-        if (_deviceState.value.operationMode != OperationMode.AUTO) return
-
-        val tests = _activeTests.value
-        if (tests.greenLed || tests.redLed || tests.buzzer) return
-
-        val config = _configuration.value
-        val temperature = readings.temperature
-        val humidity = readings.humidity
-        val luminosity = readings.luminosity
-
-        if (temperature == null && humidity == null && luminosity == null) return
-
-        val criticalTemperatureReached =
-            temperature != null && temperature >= config.criticalTemperature
-
-        val warningReached =
-            (temperature != null && temperature >= config.warningTemperature) ||
-                    (humidity != null && humidity >= config.humidityThreshold) ||
-                    (luminosity != null && luminosity <= config.luminosityThreshold)
-
-        val updated = ActuatorState(
-            greenLedOn = config.greenLedEnabled && !warningReached,
-            redLedOn = config.redLedEnabled && warningReached,
-            buzzerOn = config.buzzerEnabled && criticalTemperatureReached
-        )
-
-        if (_deviceState.value.actuators == updated) return
-
-        _deviceState.update { it.copy(actuators = updated) }
-        publishActuatorState(updated)
-    }
-
-    fun loadConfiguration() {
-        viewModelScope.launch {
-            try {
-                _configuration.value = iotRepository.loadConfiguration()
-
-                if (_deviceState.value.operationMode == OperationMode.AUTO && isBleConnected()) {
-                    evaluateAutomaticRules(_deviceState.value.sensors)
-                }
-            } catch (exception: Exception) {
-                Log.e("IoTViewModel", "Error al cargar la configuración", exception)
-            }
-        }
-    }
-
-    fun saveConfiguration(configuration: IoTConfiguration) {
-        viewModelScope.launch {
-            try {
-                iotRepository.saveConfiguration(configuration)
-                _configuration.value = configuration
-
-                if (_deviceState.value.operationMode == OperationMode.AUTO && isBleConnected()) {
-                    evaluateAutomaticRules(_deviceState.value.sensors)
-                }
-            } catch (exception: Exception) {
-                Log.e("IoTViewModel", "Error al guardar la configuración", exception)
-            }
-        }
-    }
-
-    private val _historyReadings =
-        MutableStateFlow<List<SensorReadings>>(emptyList())
+    private val _historyReadings = MutableStateFlow<List<SensorReadings>>(emptyList())
     val historyReadings: StateFlow<List<SensorReadings>> = _historyReadings.asStateFlow()
 
     private val _historyLoading = MutableStateFlow(false)
@@ -345,15 +108,216 @@ class IoTViewModel(
     private val _historyError = MutableStateFlow<String?>(null)
     val historyError: StateFlow<String?> = _historyError.asStateFlow()
 
+    private val pendingLogSamples = mutableListOf<Pair<Long, SensorReadings>>()
+    private var lastPublishedState: Pair<ActuatorState, OperationMode>? = null
+    private var sessionStarted = false
+
+    init {
+        viewModelScope.launch { link.state.collect(::onLinkState) }
+        viewModelScope.launch { link.events.collect(::onLinkEvent) }
+        if (auth.currentUser?.isEmailVerified == true) onUserLoggedIn()
+    }
+
+    // ====================================================================== Sesión de usuario
+
+    /** Llamar cuando el usuario inicia sesión: carga su configuración y activa la sincronización. */
+    fun onUserLoggedIn() {
+        if (sessionStarted) return
+        sessionStarted = true
+        sync.start()
+        viewModelScope.launch {
+            try {
+                val remote = withTimeout(FIREBASE_TIMEOUT_MILLIS) { repository.loadConfiguration() }
+                applyConfigurationLocally(remote)
+            } catch (e: CancellationException) {
+                if (e is kotlinx.coroutines.TimeoutCancellationException) {
+                    SecureLog.w(TAG, "Sin respuesta de Firebase; se usa la configuración local")
+                } else {
+                    throw e
+                }
+            } catch (e: Exception) {
+                SecureLog.w(TAG, "No se pudo cargar la configuración remota", e)
+            }
+        }
+    }
+
+    /** Cierre de sesión: se corta el enlace, se borran claves de sesión y se detiene la sincronización. */
+    fun onLogout() {
+        link.disconnect("Sesión cerrada")
+        sync.stop()
+        sessionStarted = false
+        _historyReadings.value = emptyList()
+        lastPublishedState = null
+    }
+
+    // ====================================================================== Emparejamiento
+
+    /** Guarda el código de emparejamiento (derivación PBKDF2 fuera del hilo principal). */
+    fun savePairingCode(code: String, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            val error = withContext(Dispatchers.Default) { secretStore.savePairingCode(code) }
+            _pairingConfigured.value = secretStore.hasPairingKey()
+            _expectedDeviceName.value = computeExpectedName()
+            onResult(error)
+        }
+    }
+
+    /** Desvincula el dispositivo: lo libera en la cuenta y borra el código de este teléfono. */
+    fun forgetPairing() {
+        val deviceId = currentDeviceId()
+        link.disconnect("Dispositivo desvinculado")
+        secretStore.clearPairingKey()
+        _pairingConfigured.value = false
+        _expectedDeviceName.value = null
+        _ownership.value = null
+        _lastDevice.value = null
+        if (deviceId != null && auth.currentUser != null) {
+            viewModelScope.launch {
+                try {
+                    withTimeout(FIREBASE_TIMEOUT_MILLIS) { repository.releaseDevice(deviceId) }
+                } catch (e: CancellationException) {
+                    if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                } catch (e: Exception) {
+                    SecureLog.w(TAG, "No se pudo liberar el dispositivo en la nube", e)
+                }
+            }
+        }
+    }
+
+    /** Pide al dispositivo que parpadee y suene 5 s: el usuario confirma cuál es físicamente. */
+    fun identifyDevice() {
+        if (!isConnected()) return
+        sendCommand(AppCommand.Identify(IDENTIFY_SECONDS))
+        _userMessage.value = "El dispositivo conectado parpadeará y sonará durante $IDENTIFY_SECONDS segundos."
+    }
+
+    private fun computeExpectedName(): String? {
+        val psk = secretStore.pairingKey() ?: return null
+        return try {
+            cl.smartsense.smartsenseiot.data.bluetooth.protocol.SspHandshake.advertisedNameFor(psk)
+        } finally {
+            SspCrypto.wipe(psk)
+        }
+    }
+
+    // ====================================================================== Conexión
+
+    fun startBleScan() {
+        link.startScan()
+    }
+
+    fun stopBleScan() = link.stopScan()
+
+    fun connectToDevice(device: BleDiscoveredDevice) = connect(device.address, device.name)
+
+    fun reconnectLastDevice() {
+        val (address, name) = _lastDevice.value ?: return
+        connect(address, name)
+    }
+
+    private fun connect(address: String, name: String) {
+        val psk = secretStore.pairingKey()
+        if (psk == null) {
+            _pairingConfigured.value = false
+            _userMessage.value = "Configura el código de emparejamiento antes de conectar."
+            return
+        }
+        link.connect(address, name, psk)
+        SspCrypto.wipe(psk)
+    }
+
+    fun disconnectDevice() = link.disconnect()
+
+    // ====================================================================== Comandos
+
+    fun setOperationMode(mode: OperationMode) {
+        if (!isConnected()) return
+        if (_deviceState.value.operationMode == mode) return
+        sendCommand(AppCommand.SetMode(mode))
+    }
+
+    /** Modo MANUAL: cambia un actuador. El interruptor refleja el estado CONFIRMADO por el dispositivo. */
+    fun setManualActuator(actuator: Actuator, on: Boolean) {
+        val state = _deviceState.value
+        if (!state.isConnected) return
+        if (state.operationMode != OperationMode.MANUAL) {
+            _userMessage.value = "Activa el modo MANUAL para controlar los actuadores."
+            return
+        }
+        sendCommand(AppCommand.SetActuators(state.actuators.with(actuator, on)))
+    }
+
+    /** Modo PRUEBA: el dispositivo enciende el actuador y lo apaga solo al terminar. */
+    fun testActuator(actuator: Actuator, seconds: Int = TEST_SECONDS) {
+        val state = _deviceState.value
+        if (!state.isConnected) return
+        if (state.operationMode != OperationMode.TEST) {
+            _userMessage.value = "Activa el modo PRUEBA para ejecutar pruebas."
+            return
+        }
+        sendCommand(AppCommand.TestActuator(actuator, seconds))
+    }
+
+    fun saveConfiguration(configuration: IoTConfiguration) {
+        configuration.validate()?.let {
+            _userMessage.value = it
+            return
+        }
+        applyConfigurationLocally(configuration)
+        if (isConnected()) sendCommand(AppCommand.SetConfig(configuration))
+
+        viewModelScope.launch {
+            try {
+                withTimeout(FIREBASE_TIMEOUT_MILLIS) { repository.saveConfiguration(configuration) }
+                _userMessage.value = "Configuración guardada."
+            } catch (e: CancellationException) {
+                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                _userMessage.value = "Guardada en el teléfono y el dispositivo; la nube no respondió."
+            } catch (e: Exception) {
+                SecureLog.w(TAG, "No se pudo guardar la configuración en Firebase", e)
+                _userMessage.value = "Guardada en el teléfono y el dispositivo; no se pudo guardar en la nube."
+            }
+        }
+    }
+
+    fun dismissUserMessage() {
+        _userMessage.value = null
+    }
+
+    private fun sendCommand(command: AppCommand) {
+        if (!link.send(command)) {
+            _userMessage.value = "No se pudo enviar el comando: no hay un enlace seguro activo."
+        }
+    }
+
+    private fun isConnected() = _deviceState.value.isConnected
+
+    private fun applyConfigurationLocally(configuration: IoTConfiguration) {
+        _configuration.value = configuration
+        localPreferences.saveConfiguration(configuration)
+    }
+
+    // ====================================================================== Historial
+
     fun loadMeasurementHistory(periodDays: Int) {
+        val deviceId = _deviceState.value.deviceId ?: currentDeviceId()
+        if (deviceId == null) {
+            _historyReadings.value = emptyList()
+            _historyError.value = "Aún no hay un dispositivo emparejado."
+            return
+        }
         viewModelScope.launch {
             _historyLoading.value = true
             _historyError.value = null
-
             try {
-                _historyReadings.value = iotRepository.getMeasurementHistory(periodDays)
-            } catch (exception: Exception) {
-                Log.e("IoTViewModel", "Error al cargar el historial", exception)
+                _historyReadings.value = withTimeout(FIREBASE_TIMEOUT_MILLIS) {
+                    repository.getMeasurementHistory(deviceId, periodDays)
+                }
+            } catch (e: CancellationException) {
+                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                _historyError.value = "Firebase no respondió. Revisa tu conexión a internet."
+            } catch (e: Exception) {
+                SecureLog.w(TAG, "Error al cargar el historial", e)
                 _historyError.value = "No se pudo cargar el historial."
             } finally {
                 _historyLoading.value = false
@@ -361,236 +325,178 @@ class IoTViewModel(
         }
     }
 
-    fun startListeningConfiguration() {
-        configurationListener?.remove()
-
-        configurationListener = iotRepository.listenConfiguration(
-            onUpdate = { config ->
-                _configuration.value = config
-
-                if (_deviceState.value.operationMode == OperationMode.AUTO && isBleConnected()) {
-                    evaluateAutomaticRules(_deviceState.value.sensors)
-                }
-
-                Log.d("IoTViewModel", "Configuración recibida: $config")
-            },
-            onError = { exception ->
-                Log.e("IoTViewModel", "Error al recibir la configuración", exception)
-            }
-        )
+    private fun currentDeviceId(): String? {
+        val psk = secretStore.pairingKey() ?: return null
+        return try {
+            cl.smartsense.smartsenseiot.data.bluetooth.protocol.SspHandshake.deviceIdFor(psk)
+        } finally {
+            SspCrypto.wipe(psk)
+        }
     }
 
-    fun setConnectionStatus(status: ConnectionStatus) {
-        _deviceState.update { it.copy(connectionStatus = status) }
+    // ====================================================================== Eventos del enlace
 
-        if (status != ConnectionStatus.CONNECTED) {
-            automaticEvaluationJob?.cancel()
-            automaticEvaluationJob = null
-
-            testJobs.values.toList().forEach { it.cancel() }
-            testJobs.clear()
+    private fun onLinkState(state: DeviceLinkController.LinkState) {
+        _bleStatus.value = state.message
+        _deviceState.update { current ->
+            val connected = state.status == ConnectionStatus.CONNECTED
+            current.copy(
+                connectionStatus = state.status,
+                deviceName = state.deviceName ?: "Sin dispositivo",
+                deviceId = state.deviceId ?: current.deviceId,
+                statistics = state.statistics,
+                // Sin enlace no se muestran datos antiguos como si fueran actuales.
+                sensors = if (connected) current.sensors else SensorReadings(),
+                lastMessageTimestamp = if (connected) current.lastMessageTimestamp else null
+            )
+        }
+        if (state.status != ConnectionStatus.CONNECTED) {
             _activeTests.value = ActiveActuatorTests()
+            pendingLogSamples.clear()
+        }
+    }
 
-            _deviceState.update {
-                it.copy(
-                    sensors = SensorReadings(),
-                    lastMessageTimestamp = null
+    private fun onLinkEvent(event: LinkEvent) {
+        when (event) {
+            LinkEvent.Established -> onSecureLinkEstablished()
+            is LinkEvent.Message -> onDeviceMessage(event.message)
+            is LinkEvent.AuthenticationFailed -> _userMessage.value = event.reason
+            is LinkEvent.CommandFailed -> {
+                if (event.commandType in DeviceLinkController.USER_VISIBLE_COMMANDS) {
+                    _userMessage.value = event.reason
+                }
+            }
+        }
+    }
+
+    private fun onSecureLinkEstablished() {
+        val state = link.state.value
+        val address = state.deviceAddress
+        val name = state.deviceName ?: "SmartSense"
+        if (address != null) {
+            secretStore.saveLastDevice(address, name)
+            _lastDevice.value = address to name
+        }
+
+        // Se sincronizan los umbrales y se piden las mediciones tomadas sin conexión.
+        link.send(AppCommand.SetConfig(_configuration.value))
+        link.send(AppCommand.SyncRequest)
+
+        val deviceId = state.deviceId ?: return
+        if (auth.currentUser == null) return
+        viewModelScope.launch {
+            // Propiedad del dispositivo: un dispositivo solo puede estar vinculado a una cuenta.
+            val claim = try {
+                withTimeout(FIREBASE_TIMEOUT_MILLIS) { repository.claimDevice(deviceId, name) }
+            } catch (e: CancellationException) {
+                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                DeviceClaimResult.UNKNOWN
+            } catch (e: Exception) {
+                SecureLog.w(TAG, "No se pudo comprobar la propiedad del dispositivo", e)
+                DeviceClaimResult.UNKNOWN
+            }
+            _ownership.value = claim
+
+            when (claim) {
+                DeviceClaimResult.OWNED_BY_OTHER -> {
+                    link.disconnect("Este dispositivo está vinculado a otra cuenta")
+                    _userMessage.value = "Este dispositivo pertenece a otra cuenta. Su dueño debe desvincularlo primero."
+                }
+                DeviceClaimResult.OWNED_BY_ME -> try {
+                    withTimeout(FIREBASE_TIMEOUT_MILLIS) { repository.registerDevice(deviceId, name) }
+                } catch (e: CancellationException) {
+                    if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                } catch (e: Exception) {
+                    SecureLog.w(TAG, "No se pudo registrar el dispositivo", e)
+                }
+                DeviceClaimResult.UNKNOWN -> Unit // sin nube: se vuelve a comprobar en la próxima conexión
+            }
+        }
+    }
+
+    private fun onDeviceMessage(message: DeviceMessage) {
+        val now = System.currentTimeMillis()
+        val deviceId = _deviceState.value.deviceId
+
+        when (message) {
+            is DeviceMessage.Sensor -> {
+                val readings = SensorReadings(message.temperature, message.humidity, message.luminosity, now)
+                _deviceState.update { it.copy(sensors = readings, lastMessageTimestamp = now) }
+                if (deviceId != null && readings.hasAnyValue) sync.onLiveReading(deviceId, readings)
+            }
+
+            is DeviceMessage.State -> {
+                _deviceState.update {
+                    it.copy(
+                        actuators = message.actuators,
+                        operationMode = message.mode,
+                        flags = message.flags,
+                        lastMessageTimestamp = now
+                    )
+                }
+                _activeTests.value = if (message.mode == OperationMode.TEST) {
+                    ActiveActuatorTests(
+                        greenLed = message.actuators.greenLedOn,
+                        redLed = message.actuators.redLedOn,
+                        buzzer = message.actuators.buzzerOn
+                    )
+                } else {
+                    ActiveActuatorTests()
+                }
+                if (message.flags.failSafeActive) {
+                    _userMessage.value = "El dispositivo volvió a AUTO por pérdida de conexión (contingencia)."
+                }
+                publishStateIfChanged(deviceId, message.actuators, message.mode)
+            }
+
+            is DeviceMessage.LogSample -> {
+                val timestamp = now - message.ageSeconds * 1000L
+                pendingLogSamples += timestamp to SensorReadings(
+                    message.temperature, message.humidity, message.luminosity, timestamp
                 )
             }
+
+            is DeviceMessage.LogEnd -> {
+                if (deviceId != null && pendingLogSamples.isNotEmpty()) {
+                    sync.onBufferedReadings(deviceId, pendingLogSamples.toList())
+                    _userMessage.value = "Se recuperaron ${pendingLogSamples.size} mediciones guardadas en el dispositivo."
+                }
+                pendingLogSamples.clear()
+            }
+
+            is DeviceMessage.Ack, is DeviceMessage.Pong -> Unit // gestionados por DeviceLinkController
         }
     }
 
-    fun clearSensorReadings() {
-        _deviceState.update {
-            it.copy(
-                sensors = SensorReadings(),
-                lastMessageTimestamp = null
-            )
-        }
-    }
-
-    fun publishSensorReadings(readings: SensorReadings) {
-        if (!isBleConnected()) {
-            Log.d("IoTViewModel", "Medición ignorada: no hay conexión BLE.")
-            return
-        }
-
+    /** Publica en Firebase solo cuando el estado cambia (ahorro de datos y batería). */
+    private fun publishStateIfChanged(deviceId: String?, actuators: ActuatorState, mode: OperationMode) {
+        if (deviceId == null || auth.currentUser == null) return
+        val snapshot = actuators to mode
+        if (snapshot == lastPublishedState) return
+        lastPublishedState = snapshot
         viewModelScope.launch {
-            if (!isBleConnected()) return@launch
-
             try {
-                iotRepository.publishSensorReadings(readings)
-            } catch (exception: Exception) {
-                Log.e("IoTViewModel", "Error al publicar las mediciones", exception)
-            }
-        }
-    }
-
-    fun startListeningSensorReadings() {
-        sensorListener?.remove()
-
-        sensorListener = iotRepository.listenSensorReadings(
-            onUpdate = { readings ->
-                // No se usan datos antiguos de Firebase como mediciones en vivo.
-                if (readings != null && isBleConnected()) {
-                    updateSensorReadings(readings)
-                }
-            },
-            onError = { exception ->
-                Log.e("IoTViewModel", "Error al recibir las mediciones", exception)
-            }
-        )
-    }
-
-    fun startListeningActuatorState() {
-        actuatorListener?.remove()
-
-        actuatorListener = iotRepository.listenActuatorState(
-            onUpdate = { actuators ->
-                // El estado de actuadores en vivo proviene del dispositivo BLE.
-                if (actuators != null && isBleConnected() &&
-                    _deviceState.value.operationMode != OperationMode.AUTO
-                ) {
-                    updateActuators(actuators)
-                }
-            },
-            onError = { exception ->
-                Log.e("IoTViewModel", "Error al recibir el estado de los actuadores", exception)
-            }
-        )
-    }
-
-    fun publishActuatorState(actuators: ActuatorState) {
-        if (!isBleConnected()) {
-            Log.d("IoTViewModel", "Estado de actuadores no publicado: no hay conexión BLE.")
-            return
-        }
-
-        viewModelScope.launch {
-            if (!isBleConnected()) return@launch
-
-            val sent = sendActuatorCommand(actuators)
-            if (!sent) {
-                Log.w("IoTViewModel", "No se pudo enviar el comando de actuadores por BLE.")
-                return@launch
-            }
-
-            if (!isBleConnected()) return@launch
-
-            try {
-                iotRepository.publishActuatorState(actuators)
-            } catch (exception: Exception) {
-                Log.e("IoTViewModel", "Error al enviar el estado de los actuadores", exception)
-            }
-        }
-    }
-
-    fun connectToDevice(deviceName: String) {
-        _bleStatus.value =
-            "Selecciona un dispositivo BLE detectado para conectarte."
-    }
-
-    fun disconnectDevice() {
-        connectionTimeoutJob?.cancel()
-        connectionTimeoutJob = null
-
-        bleClient?.disconnect()
-
-        sensorListener?.remove()
-        sensorListener = null
-
-        actuatorListener?.remove()
-        actuatorListener = null
-
-        configurationListener?.remove()
-        configurationListener = null
-
-        automaticEvaluationJob?.cancel()
-        automaticEvaluationJob = null
-
-        testJobs.values.toList().forEach { it.cancel() }
-        testJobs.clear()
-        _activeTests.value = ActiveActuatorTests()
-
-        _deviceState.update {
-            it.copy(
-                connectionStatus = ConnectionStatus.DISCONNECTED,
-                deviceName = "Sin dispositivo",
-                sensors = SensorReadings(),
-                lastMessageTimestamp = null,
-                operationMode = OperationMode.MANUAL
-            )
-        }
-
-        _bleStatus.value = "Conexión desconectada"
-    }
-
-    fun testActuator(actuator: TestActuator, durationMillis: Long = 3_000L) {
-        if (!isBleConnected()) return
-        if (testJobs[actuator]?.isActive == true) return
-
-        setTestActive(actuator, true)
-        setActuatorState(actuator, true)
-
-        testJobs[actuator] = viewModelScope.launch {
-            try {
-                delay(durationMillis)
-            } finally {
-                setTestActive(actuator, false)
-                testJobs.remove(actuator)
-
-                if (isBleConnected()) {
-                    if (_deviceState.value.operationMode == OperationMode.AUTO) {
-                        evaluateAutomaticRules(_deviceState.value.sensors)
-                    } else {
-                        setActuatorState(actuator, false)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun setActuatorState(actuator: TestActuator, enabled: Boolean) {
-        if (!isBleConnected()) return
-
-        val current = _deviceState.value.actuators
-        val updated = when (actuator) {
-            TestActuator.GREEN_LED -> current.copy(greenLedOn = enabled)
-            TestActuator.RED_LED -> current.copy(redLedOn = enabled)
-            TestActuator.BUZZER -> current.copy(buzzerOn = enabled)
-        }
-
-        if (current == updated) return
-
-        _deviceState.update { it.copy(actuators = updated) }
-        publishActuatorState(updated)
-    }
-
-    private fun setTestActive(actuator: TestActuator, active: Boolean) {
-        _activeTests.update { current ->
-            when (actuator) {
-                TestActuator.GREEN_LED -> current.copy(greenLed = active)
-                TestActuator.RED_LED -> current.copy(redLed = active)
-                TestActuator.BUZZER -> current.copy(buzzer = active)
+                withTimeout(FIREBASE_TIMEOUT_MILLIS) { repository.publishDeviceState(deviceId, actuators, mode) }
+            } catch (e: CancellationException) {
+                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                lastPublishedState = null
+            } catch (e: Exception) {
+                SecureLog.w(TAG, "No se pudo publicar el estado", e)
+                lastPublishedState = null
             }
         }
     }
 
     override fun onCleared() {
-        automaticEvaluationJob?.cancel()
-        connectionTimeoutJob?.cancel()
-
-        sensorListener?.remove()
-        actuatorListener?.remove()
-        configurationListener?.remove()
-
-        testJobs.values.forEach { it.cancel() }
-        testJobs.clear()
-
-        bleClient?.stopScan()
-        bleClient?.disconnect()
-        bleClient = null
-
+        sync.stop()
+        link.release()
         super.onCleared()
+    }
+
+    companion object {
+        private const val TAG = "IoTViewModel"
+        private const val FIREBASE_TIMEOUT_MILLIS = 10_000L
+        const val TEST_SECONDS = 3
+        const val IDENTIFY_SECONDS = 5
     }
 }

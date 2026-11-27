@@ -41,7 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cl.smartsense.smartsenseiot.core.designsystem.theme.AppColors
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Lock
 import cl.smartsense.smartsenseiot.domain.model.ConnectionStatus
 import cl.smartsense.smartsenseiot.domain.model.OperationMode
 import androidx.compose.foundation.clickable
@@ -66,7 +69,8 @@ fun DashboardScreen(
     onHistoryClick: () -> Unit = {},
     iotViewModel: IoTViewModel = viewModel()
 ) {
-    val deviceState by iotViewModel.deviceState.collectAsState()
+    val deviceState by iotViewModel.deviceState.collectAsStateWithLifecycle()
+    val syncStatus by iotViewModel.syncStatus.collectAsStateWithLifecycle()
 
     val isDeviceConnected =
         deviceState.connectionStatus == ConnectionStatus.CONNECTED
@@ -179,7 +183,10 @@ fun DashboardScreen(
                         .padding(start = 14.dp)
                 ) {
                     Text(
-                        text = "Arduino Virtual",
+                        text = if (deviceState.connectionStatus == ConnectionStatus.DISCONNECTED &&
+                            deviceState.deviceName == "Sin dispositivo"
+                        ) "Dispositivo IoT" else deviceState.deviceName,
+                        maxLines = 1,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = AppColors.TextPrimary
@@ -188,15 +195,11 @@ fun DashboardScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val statusColor = when (deviceState.connectionStatus) {
                             ConnectionStatus.CONNECTED -> AppColors.Success
-                            ConnectionStatus.CONNECTING -> AppColors.Primary
                             ConnectionStatus.DISCONNECTED -> AppColors.Error
+                            else -> AppColors.Primary
                         }
 
-                        val statusText = when (deviceState.connectionStatus) {
-                            ConnectionStatus.CONNECTED -> "Conectado"
-                            ConnectionStatus.CONNECTING -> "Conectando..."
-                            ConnectionStatus.DISCONNECTED -> "Desconectado"
-                        }
+                        val statusText = connectionStatusLabel(deviceState.connectionStatus)
 
                         StatusDot(color = statusColor)
 
@@ -264,11 +267,7 @@ fun DashboardScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SensorCard(
                 title = "Temperatura",
-                value = if (isDeviceConnected) {
-                    deviceState.sensors.temperature?.let { "$it °C" } ?: "-- °C"
-                } else {
-                    "-- °C"
-                },
+                value = formatValue(deviceState.sensors.temperature.takeIf { isDeviceConnected }, "°C"),
                 hasData = isDeviceConnected && deviceState.sensors.temperature != null,
                 icon = {
                     Icon(
@@ -282,11 +281,7 @@ fun DashboardScreen(
             )
             SensorCard(
                 title = "Humedad",
-                value = if (isDeviceConnected) {
-                    deviceState.sensors.humidity?.let { "$it %" } ?: "-- %"
-                } else {
-                    "-- %"
-                },
+                value = formatValue(deviceState.sensors.humidity.takeIf { isDeviceConnected }, "%"),
                 hasData = isDeviceConnected && deviceState.sensors.humidity != null,
                 icon = {
                     Icon(
@@ -326,11 +321,7 @@ fun DashboardScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = if (isDeviceConnected) {
-                                deviceState.sensors.luminosity?.let { "$it %" } ?: "-- %"
-                            } else {
-                                "-- %"
-                            },
+                            text = formatValue(deviceState.sensors.luminosity.takeIf { isDeviceConnected }, "%"),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = AppColors.TextPrimary
@@ -347,6 +338,9 @@ fun DashboardScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                val luminosityFraction = ((deviceState.sensors.luminosity ?: 0f) / 100f)
+                    .coerceIn(0f, 1f)
+                    .takeIf { isDeviceConnected } ?: 0f
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -355,7 +349,14 @@ fun DashboardScreen(
                             AppColors.TextSecondary.copy(alpha = 0.35f),
                             RoundedCornerShape(8.dp)
                         )
-                )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(luminosityFraction)
+                            .height(8.dp)
+                            .background(AppColors.Primary, RoundedCornerShape(8.dp))
+                    )
+                }
             }
         }
 
@@ -402,9 +403,7 @@ fun DashboardScreen(
                         enabled = isDeviceConnected,
                         onClick = {
                             when (mode) {
-                                "AUTO" -> {
-                                    iotViewModel.setOperationMode(OperationMode.AUTO)
-                                }
+                                "AUTO" -> iotViewModel.setOperationMode(OperationMode.AUTO)
                                 "MANUAL" -> {
                                     iotViewModel.setOperationMode(OperationMode.MANUAL)
                                     onManualClick()
@@ -476,12 +475,12 @@ fun DashboardScreen(
 
                     Text(
                         text = if (!isDeviceConnected) {
-                            "Conecta el simulador para habilitar los modos de funcionamiento."
+                            "Conecta un dispositivo para habilitar los modos de funcionamiento."
                         } else {
                             when (selectedMode) {
-                                "AUTO" -> "Los actuadores seguirán las reglas del sistema."
+                                "AUTO" -> "El dispositivo aplica las reglas por sí mismo, incluso sin conexión."
                                 "MANUAL" -> "Control manual del dispositivo conectado."
-                                else -> "Pruebas disponibles para el simulador conectado."
+                                else -> "Pruebas individuales de cada actuador."
                             }
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -593,6 +592,14 @@ fun DashboardScreen(
                 }
             }
         }
+
+        SecurityAndSyncCard(
+            isConnected = isDeviceConnected,
+            pendingCount = syncStatus.pendingCount,
+            online = syncStatus.online,
+            lastSyncAt = syncStatus.lastSyncAt,
+            bufferedOnDevice = deviceState.flags.bufferedDataAvailable
+        )
 
         Button(
             onClick = onLogoutClick,
@@ -737,4 +744,75 @@ private fun StatusDot(
             .size(size)
             .background(color, RoundedCornerShape(50))
     )
+}
+
+
+internal fun connectionStatusLabel(status: ConnectionStatus) = when (status) {
+    ConnectionStatus.CONNECTED -> "Conectado (cifrado)"
+    ConnectionStatus.CONNECTING -> "Conectando..."
+    ConnectionStatus.AUTHENTICATING -> "Autenticando..."
+    ConnectionStatus.RECONNECTING -> "Reconectando..."
+    ConnectionStatus.DISCONNECTED -> "Desconectado"
+}
+
+private fun formatValue(value: Float?, unit: String): String =
+    if (value == null) "-- $unit" else String.format(Locale.getDefault(), "%.1f %s", value, unit)
+
+@Composable
+private fun SecurityAndSyncCard(
+    isConnected: Boolean,
+    pendingCount: Int,
+    online: Boolean,
+    lastSyncAt: Long?,
+    bufferedOnDevice: Boolean
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = CardShape,
+        colors = CardDefaults.cardColors(containerColor = AppColors.Surface)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = if (isConnected) AppColors.Success else AppColors.TextSecondary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = if (isConnected) {
+                        "Enlace autenticado · AES-128 + HMAC-SHA256"
+                    } else {
+                        "Sin enlace seguro activo"
+                    },
+                    modifier = Modifier.padding(start = 10.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AppColors.TextPrimary
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = if (online) Icons.Default.CloudDone else Icons.Default.CloudOff,
+                    contentDescription = null,
+                    tint = if (online) AppColors.Primary else AppColors.Error,
+                    modifier = Modifier.size(22.dp)
+                )
+                val lastSync = lastSyncAt?.let {
+                    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it))
+                }
+                Text(
+                    text = buildString {
+                        append(if (online) "Nube disponible" else "Sin internet")
+                        append(" · Pendientes: $pendingCount")
+                        if (lastSync != null) append(" · Última sinc.: $lastSync")
+                        if (bufferedOnDevice) append(" · Datos en el dispositivo")
+                    },
+                    modifier = Modifier.padding(start = 10.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppColors.TextSecondary
+                )
+            }
+        }
+    }
 }

@@ -29,7 +29,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cl.smartsense.smartsenseiot.domain.model.Actuator
+import cl.smartsense.smartsenseiot.domain.model.OperationMode
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,8 +50,14 @@ fun ManualModeScreen(
     iotViewModel: IoTViewModel = viewModel(),
     onInfoClick: () -> Unit = {}
 ) {
-    val deviceState by iotViewModel.deviceState.collectAsState()
+    val deviceState by iotViewModel.deviceState.collectAsStateWithLifecycle()
     val actuators = deviceState.actuators
+    val controlsEnabled = deviceState.isConnected && deviceState.operationMode == OperationMode.MANUAL
+
+    // Al entrar a esta pantalla (también desde el menú) se activa el modo MANUAL en el dispositivo.
+    LaunchedEffect(deviceState.isConnected) {
+        if (deviceState.isConnected) iotViewModel.setOperationMode(OperationMode.MANUAL)
+    }
 
     Column(
         modifier = Modifier
@@ -98,7 +107,11 @@ fun ManualModeScreen(
                     modifier = Modifier.size(28.dp)
                 )
                 Text(
-                    text = "En modo manual puedes controlar los actuadores de forma independiente. Los sensores seguirán mostrando sus valores.",
+                    text = if (deviceState.isConnected) {
+                        "En modo manual controlas cada actuador. Cada interruptor muestra el estado confirmado por el dispositivo."
+                    } else {
+                        "Conecta un dispositivo para usar el modo manual."
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .padding(horizontal = 8.dp),
@@ -125,11 +138,8 @@ fun ManualModeScreen(
                     subtitle = "Se activa en condiciones normales",
                     iconColor = Color(0xFF00E719),
                     checked = actuators.greenLedOn,
-                    onCheckedChange = { enabled ->
-                        val updated = actuators.copy(greenLedOn = enabled)
-                        iotViewModel.updateActuators(updated)
-                        iotViewModel.publishActuatorState(updated)
-                    }
+                    enabled = controlsEnabled,
+                    onCheckedChange = { iotViewModel.setManualActuator(Actuator.GREEN_LED, it) }
                 )
                 ManualDivider()
                 ManualActuatorRow(
@@ -137,11 +147,8 @@ fun ManualModeScreen(
                     subtitle = "Se activa en condiciones de alerta",
                     iconColor = Color(0xFFFF1010),
                     checked = actuators.redLedOn,
-                    onCheckedChange = { enabled ->
-                        val updated = actuators.copy(redLedOn = enabled)
-                        iotViewModel.updateActuators(updated)
-                        iotViewModel.publishActuatorState(updated)
-                    }
+                    enabled = controlsEnabled,
+                    onCheckedChange = { iotViewModel.setManualActuator(Actuator.RED_LED, it) }
                 )
                 ManualDivider()
                 ManualActuatorRow(
@@ -149,11 +156,8 @@ fun ManualModeScreen(
                     subtitle = "Se activa en condiciones críticas",
                     iconColor = AppColors.Primary,
                     checked = actuators.buzzerOn,
-                    onCheckedChange = { enabled ->
-                        val updated = actuators.copy(buzzerOn = enabled)
-                        iotViewModel.updateActuators(updated)
-                        iotViewModel.publishActuatorState(updated)
-                    },
+                    enabled = controlsEnabled,
+                    onCheckedChange = { iotViewModel.setManualActuator(Actuator.BUZZER, it) },
                     isBuzzer = true
                 )
             }
@@ -177,7 +181,7 @@ fun ManualModeScreen(
                     modifier = Modifier.size(28.dp)
                 )
                 Text(
-                    text = "Recuerda: los cambios en modo manual no se guardan al reiniciar la aplicación.",
+                    text = "Si se pierde la conexión, el dispositivo vuelve solo al modo AUTO a los 10 segundos (contingencia).",
                     modifier = Modifier.padding(start = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Bold,
@@ -194,6 +198,7 @@ private fun ManualActuatorRow(
     subtitle: String,
     iconColor: Color,
     checked: Boolean,
+    enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     isBuzzer: Boolean = false
 ) {
@@ -235,7 +240,8 @@ private fun ManualActuatorRow(
 
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = onCheckedChange,
+            enabled = enabled
         )
     }
 }
