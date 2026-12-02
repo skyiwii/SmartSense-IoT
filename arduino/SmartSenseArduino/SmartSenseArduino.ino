@@ -25,7 +25,7 @@
 
 #if SENSOR_MODE == 1
 #include <DHT.h>
-DHT dht(PIN_DHT, DHT22);
+DHT dht(PIN_DHT, DHT11);
 #endif
 
 #if DEBUG_SERIAL
@@ -93,11 +93,57 @@ static void platformNotify(const uint8_t* frame, size_t length) {
   delay(8);  // deja espacio a la pila BLE entre notificaciones consecutivas
 }
 
+
+// ------------------------- Alarma sonora -----------------------------
+
+static bool buzzerAlarmRequested = false;
+static bool buzzerOutputOn = false;
+static uint32_t buzzerLastChange = 0;
+
+static const uint16_t BUZZER_FREQUENCY = 2000;
+static const uint16_t BUZZER_ON_MS = 150;
+static const uint16_t BUZZER_OFF_MS = 150;
+
 static void platformApplyActuators(uint8_t bits) {
   digitalWrite(PIN_LED_GREEN, (bits & ss::ACT_GREEN) ? HIGH : LOW);
   digitalWrite(PIN_LED_RED, (bits & ss::ACT_RED) ? HIGH : LOW);
-  digitalWrite(PIN_BUZZER, (bits & ss::ACT_BUZZER) ? HIGH : LOW);
+
+  buzzerAlarmRequested = (bits & ss::ACT_BUZZER) != 0;
+
+  if (!buzzerAlarmRequested && buzzerOutputOn) {
+    noTone(PIN_BUZZER);
+    buzzerOutputOn = false;
+  }
+
+  if (buzzerAlarmRequested && !buzzerOutputOn) {
+    tone(PIN_BUZZER, BUZZER_FREQUENCY);
+    buzzerOutputOn = true;
+    buzzerLastChange = millis();
+  }
 }
+
+// Actualiza la alarma sin bloquear el programa.
+static void updateBuzzerAlarm() {
+  if (!buzzerAlarmRequested) return;
+
+  const uint32_t now = millis();
+  const uint16_t interval = buzzerOutputOn
+      ? BUZZER_ON_MS
+      : BUZZER_OFF_MS;
+
+  if (now - buzzerLastChange >= interval) {
+    buzzerLastChange = now;
+
+    if (buzzerOutputOn) {
+      noTone(PIN_BUZZER);
+      buzzerOutputOn = false;
+    } else {
+      tone(PIN_BUZZER, BUZZER_FREQUENCY);
+      buzzerOutputOn = true;
+    }
+  }
+}
+
 
 // Configuración persistente en la EEPROM emulada del UNO R4.
 static const uint16_t EEPROM_MAGIC = 0x5353;  // "SS"
@@ -151,6 +197,19 @@ static ss::Readings readSensors() {
   const float humidity = dht.readHumidity();
   if (!isnan(temperature)) r.temperatureTenths = (int16_t)lroundf(temperature * 10.0f);
   if (!isnan(humidity)) r.humidity = (uint8_t)constrain(lroundf(humidity), 0, 100);
+
+#if DEBUG_SERIAL
+  if (isnan(temperature) || isnan(humidity)) {
+    Serial.println(F("ERROR: DHT11 no entrega una lectura completa"));
+  } else {
+    Serial.print(F("Temperatura: "));
+    Serial.print(temperature);
+    Serial.println(F(" C"));
+    Serial.print(F("Humedad: "));
+    Serial.print(humidity);
+    Serial.println(F(" %"));
+  }
+#endif
 #elif SENSOR_MODE == 2
   const float volts = analogRead(PIN_TEMP_ANALOG) * (5.0f / 1023.0f);
   const float temperature = (volts - 0.5f) * 100.0f;  // TMP36. Para LM35: volts * 100
@@ -297,4 +356,7 @@ void loop() {
 
   // LED integrado: encendido = enlace autenticado.
   digitalWrite(LED_BUILTIN, device.authenticated() ? HIGH : LOW);
+
+
+  updateBuzzerAlarm();
 }

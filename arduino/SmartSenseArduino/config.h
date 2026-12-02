@@ -12,7 +12,7 @@
 // no inicia Bluetooth hasta que lo definas (ISO/IEC 27001 A.5.17).
 // No subas este archivo con tu código real a un repositorio público.
 // ---------------------------------------------------------------------
-#define PAIRING_CODE ""
+#define PAIRING_CODE "CODIGO-DE-EMPAREJAMIENTO-PARA-ARDUINO"
 
 // ---------------------------------------------------------------------
 // 2) SENSORES
@@ -20,7 +20,7 @@
 //   1 = DHT22 (temperatura + humedad) + LDR
 //   2 = TMP36/LM35 analógico (solo temperatura) + LDR
 // ---------------------------------------------------------------------
-#define SENSOR_MODE 0
+#define SENSOR_MODE 1
 
 #define PIN_LDR A0          // divisor de tensión LDR + resistencia 10 kΩ
 #define PIN_TEMP_ANALOG A1  // TMP36 / LM35 (SENSOR_MODE 2)
@@ -30,9 +30,9 @@
 // ---------------------------------------------------------------------
 // 3) ACTUADORES
 // ---------------------------------------------------------------------
-#define PIN_LED_GREEN 5
-#define PIN_LED_RED 6
-#define PIN_BUZZER 7        // buzzer activo (HIGH = suena)
+#define PIN_LED_GREEN 8
+#define PIN_LED_RED 9
+#define PIN_BUZZER 3       // buzzer activo (HIGH = suena)
 
 // ---------------------------------------------------------------------
 // 4) TIEMPOS (ahorro de energía)
