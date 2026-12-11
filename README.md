@@ -24,7 +24,7 @@ El dispositivo se comunica con la app por Bluetooth Low Energy (BLE) cifrado y, 
                │ Bluetooth LE cifrado (SSP v1)                      │ HTTPS (WiFi, cada 5 min,
 ┌──────────────▼────────────────┐                                   │ cuenta propia del dispositivo)
 │ Arduino UNO R4 WiFi           │───────────────────────────────────┘
-│ DHT21 + LDR · LED · buzzer    │  Bluetooth y WiFi por turnos (una sola radio)
+│ DHT11 + LDR · LED · buzzer    │  Bluetooth y WiFi por turnos (una sola radio)
 └───────────────────────────────┘
 ```
 
@@ -61,7 +61,7 @@ El diseño contempla los siguientes componentes:
 | Componente | Función |
 |---|---|
 | Arduino UNO R4 WiFi | Unidad de procesamiento y comunicación |
-| DHT21 (AM2301) | Medición de temperatura y humedad |
+| DHT11 | Medición de temperatura y humedad |
 | LDR | Medición de luminosidad |
 | LED verde | Indicador de estado normal |
 | LED rojo | Indicador de advertencia |

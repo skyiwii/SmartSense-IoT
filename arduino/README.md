@@ -1,6 +1,6 @@
 # Firmware SmartSense 3.0 para Arduino UNO R4 WiFi
 
-Firmware de producto: lee el **DHT21** y la **LDR**, aplica las reglas automáticas, se comunica con la
+Firmware de producto: lee el **DHT11** y la **LDR**, aplica las reglas automáticas, se comunica con la
 app por **Bluetooth cifrado** y, cuando nadie está conectado, sube sus mediciones a **Firebase por WiFi**.
 
 ## 1. Bibliotecas (Arduino IDE → Gestor de bibliotecas)
@@ -8,7 +8,7 @@ app por **Bluetooth cifrado** y, cuando nadie está conectado, sube sus medicion
 | Biblioteca | Para qué |
 |---|---|
 | **ArduinoBLE** | Bluetooth Low Energy |
-| **DHT sensor library** (Adafruit) + **Adafruit Unified Sensor** | Sensor DHT21 |
+| **DHT sensor library** (Adafruit) + **Adafruit Unified Sensor** | Sensor DHT11 |
 | WiFiS3, EEPROM | Vienen con el paquete *Arduino UNO R4 Boards* |
 
 Placa: *Arduino UNO R4 WiFi*. Si el Bluetooth no inicia, actualizar el módulo con
@@ -19,7 +19,7 @@ Placa: *Arduino UNO R4 WiFi*. Si el Bluetooth no inicia, actualizar el módulo c
 | Opción | Valor | Para qué sirve |
 |---|---|---|
 | `PAIRING_CODE` | 10–64 caracteres con letras y números, **distinto en cada unidad** | Código impreso en la caja. Se escribe igual en la app (mayúsculas incluidas). De él salen la clave Bluetooth, el nombre `SmartSense-XXXX`, el ID y la cuenta de nube |
-| `SENSOR_MODE` | `1` DHT21 + LDR (producto) · `2` TMP36/LM35 + LDR · `0` simulado (solo laboratorio) | Origen de las mediciones |
+| `SENSOR_MODE` | `1` DHT11 + LDR (producto) · `2` TMP36/LM35 + LDR · `0` simulado (solo laboratorio) | Origen de las mediciones |
 | `PIN_*` | Ver tabla de conexiones | |
 | `LDR_INVERTED` | `0` / `1` | Si más luz da un % menor |
 | `BUZZER_FREQUENCY_HZ` | 2000 | Tono del buzzer pasivo |
@@ -35,7 +35,7 @@ dispositivo*) y queda cifrada en la EEPROM. No publiques `config.h` con un códi
 
 | Componente | Pin | Conexión |
 |---|---|---|
-| DHT21 / AM2301 | D2 | Rojo → 5V · Negro → GND · Amarillo → **D2** · **10 kΩ entre D2 y 5V** |
+| DHT11 | D2 | VCC → 5V · GND → GND · DATA → **D2** · **10 kΩ entre D2 y 5V** (los módulos de 3 pines ya la traen) |
 | LDR | A0 | 5V → LDR → **A0** → 10 kΩ → GND |
 | LED verde | D8 | **D8** → **1 kΩ** → ánodo; cátodo → GND |
 | LED rojo | D9 | **D9** → **1 kΩ** → ánodo; cátodo → GND |
@@ -81,8 +81,8 @@ El UNO R4 WiFi tiene **una sola radio** (ESP32-S3) y no puede usar Bluetooth y W
 |---|---|
 | `Nombre BLE (etiqueta del producto): SmartSense-XXXX` | Debe coincidir con el que muestra la app |
 | `ID del dispositivo: ...` | ID de 12 caracteres usado en la nube |
-| `DHT21: 23.4 C, 51 % | Luz: 40 %` | Mediciones (cada 10 s) |
-| `ERROR: el DHT21 no entrega una lectura completa` | Revisa cableado y pull-up |
+| `DHT11: 23.0 C, 51 % | Luz: 40 %` | Mediciones (cada 10 s) |
+| `ERROR: el DHT11 no entrega una lectura completa` | Revisa cableado y pull-up |
 | `Ventana WiFi terminada: OK` | Datos subidos a Firebase |
 | `Ventana WiFi terminada: sin conexion WiFi` | Red apagada, lejos o contraseña incorrecta |
 | `... sin hora de internet` | La red no tiene salida a internet |

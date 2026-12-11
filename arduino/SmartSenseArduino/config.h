@@ -19,14 +19,14 @@
 // ---------------------------------------------------------------------
 // 2) SENSORES
 //   0 = valores simulados (solo para pruebas de laboratorio sin circuito)
-//   1 = DHT21 / AM2301 (temperatura + humedad) + LDR   <- producto
+//   1 = DHT11 (temperatura + humedad) + LDR   <- producto
 //   2 = TMP36/LM35 analógico (solo temperatura) + LDR
 // ---------------------------------------------------------------------
 #define SENSOR_MODE 1
 
 #define PIN_LDR A0          // divisor de tensión: 5V -> LDR -> A0 -> 10 kΩ -> GND
 #define PIN_TEMP_ANALOG A1  // TMP36 / LM35 (SENSOR_MODE 2)
-#define PIN_DHT 2           // datos del DHT21 (SENSOR_MODE 1)
+#define PIN_DHT 2           // datos del DHT11 (SENSOR_MODE 1)
 #define LDR_INVERTED 0      // 1 si tu divisor entrega más voltaje con menos luz
 
 // ---------------------------------------------------------------------
@@ -40,7 +40,7 @@
 // ---------------------------------------------------------------------
 // 4) TIEMPOS (ahorro de energía)
 // ---------------------------------------------------------------------
-#define SENSOR_READ_INTERVAL_MS 2000UL   // el DHT21 necesita >= 2 s entre lecturas
+#define SENSOR_READ_INTERVAL_MS 2000UL   // el DHT11 necesita >= 1 s entre lecturas (se usan 2 s)
 #define HEARTBEAT_INTERVAL_MS 10000UL    // notificación aunque no cambien los valores
 #define AUTH_TIMEOUT_MS 10000UL          // tiempo máximo para autenticarse tras conectar
 #define BLE_IDLE_BEFORE_WIFI_MS 15000UL  // sin app conectada este tiempo -> se permite la ventana WiFi

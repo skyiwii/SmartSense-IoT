@@ -62,7 +62,7 @@ fun AboutScreen(onBackClick: () -> Unit) {
 
         SectionCard {
             KeyValueRow("Versión de la app", BuildConfig.VERSION_NAME)
-            KeyValueRow("Hardware compatible", "Arduino UNO R4 WiFi + DHT21 + LDR")
+            KeyValueRow("Hardware compatible", "Arduino UNO R4 WiFi + DHT11 + LDR")
             HelperText("Proyecto SmartSense IoT · TI3042")
         }
     }

@@ -187,7 +187,7 @@ fun DashboardScreen(
         }
         if (connected && deviceState.flags.sensorFault) {
             InfoBanner(
-                "El dispositivo no logra leer un sensor. Revisa los cables del sensor DHT21 y del LDR.",
+                "El dispositivo no logra leer un sensor. Revisa los cables del sensor DHT11 y del LDR.",
                 Icons.Filled.Info, status.critical, status.criticalContainer
             )
         }

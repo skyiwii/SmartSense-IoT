@@ -1,7 +1,7 @@
 // =====================================================================
 // SmartSense IoT - Firmware del producto para Arduino UNO R4 WiFi  (v3)
 //
-// - Sensores: DHT21/AM2301 (temperatura y humedad) + LDR (luminosidad).
+// - Sensores: DHT11 (temperatura y humedad) + LDR (luminosidad).
 // - Actuadores: LED verde (normal), LED rojo (advertencia), buzzer (crítico).
 // - Bluetooth LE: la app lee los datos y envía comandos por un canal cifrado
 //   (autenticación mutua, AES-128-CTR, HMAC-SHA256, anti-repetición).
@@ -25,7 +25,7 @@
 
 #if SENSOR_MODE == 1
 #include <DHT.h>
-DHT dht(PIN_DHT, DHT21);  // DHT21 = AM2301
+DHT dht(PIN_DHT, DHT11);
 #endif
 
 #if DEBUG_SERIAL
@@ -286,8 +286,8 @@ static ss::Readings readSensors(bool verbose) {
 #if SENSOR_MODE == 1
   const float temperature = dht.readTemperature();
   const float humidity = dht.readHumidity();
-  // El DHT21 mide de -40 a 80 °C y de 0 a 100 %: fuera de rango se descarta.
-  if (!isnan(temperature) && temperature >= -40.0f && temperature <= 80.0f) {
+  // El DHT11 mide de 0 a 50 °C (se acepta hasta 60 °C por tolerancia): fuera de rango se descarta.
+  if (!isnan(temperature) && temperature >= 0.0f && temperature <= 60.0f) {
     r.temperatureTenths = (int16_t)lroundf(temperature * 10.0f);
   }
   if (!isnan(humidity) && humidity >= 0.0f && humidity <= 100.0f) {
@@ -296,9 +296,9 @@ static ss::Readings readSensors(bool verbose) {
 #if DEBUG_SERIAL
   if (verbose) {
     if (isnan(temperature) || isnan(humidity)) {
-      Serial.println(F("ERROR: el DHT21 no entrega una lectura completa (revisa cableado y pull-up)"));
+      Serial.println(F("ERROR: el DHT11 no entrega una lectura completa (revisa cableado y pull-up)"));
     } else {
-      Serial.print(F("DHT21: "));
+      Serial.print(F("DHT11: "));
       Serial.print(temperature, 1);
       Serial.print(F(" C, "));
       Serial.print(humidity, 0);
