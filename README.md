@@ -32,8 +32,6 @@ El dispositivo se comunica con la app por Bluetooth Low Energy (BLE) cifrado y, 
 * Lejos del dispositivo, el propio dispositivo sube sus datos por WiFi y la app muestra lo último en la nube.
 * Si se corta cualquier conexión, ambos reintentan sin límite; las reglas siguen funcionando en el dispositivo.
 
-Documentación: `CHANGELOG.md` (lista de cambios), `docs/DOCUMENTACION_TECNICA.md`,
-`docs/INSTALACION.md` y `docs/MANUAL_DEL_USUARIO.md` (instrucciones para quien compra el dispositivo).
 
 ## Tecnologías utilizadas
 
@@ -150,16 +148,10 @@ El código de emparejamiento debe cumplir los requisitos de longitud y composici
 5. Sincronizar Gradle.
 6. Compilar e instalar la aplicación en un dispositivo Android compatible.
 
-## Estado del proyecto
-
-Versión 3.0.0: lista para consumidores (ver `CHANGELOG.md`). Pendiente: validar en el circuito físico los turnos Bluetooth/WiFi y medir el consumo real.
-
-Los componentes de la aplicación Android y el firmware Arduino se trabajan como partes de un mismo sistema. La integración debe validarse mediante pruebas de comunicación, recepción de mediciones, control de actuadores, autenticación y recuperación ante desconexiones.
-
 ## Objetivo
 
 Desarrollar una solución IoT que permita supervisar variables ambientales y controlar dispositivos electrónicos de forma inalámbrica, incorporando mecanismos de seguridad, automatización local y una interfaz móvil de administración.
 
 ---
 
-**Repositorio:** [SmartSense-IoT](https://github.com/skyiwii/SmartSense-IoT)
+**Repositorio:** [SmartSense-IoT](https://github.com/skyiwii/SmartSense-IoT)
