@@ -29,11 +29,14 @@ int payloadSize(uint8_t type) {
     case FT_PING: return 1;
     case FT_TEST_ACTUATOR: return 2;
     case FT_IDENTIFY: return 1;
+    case FT_WIFI_CHUNK: return 7;
+    case FT_WIFI_APPLY: return 1;
+    case FT_TEST_TEMPERATURE: return 3;
     default: return -1;
   }
 }
 
-static bool isAppToDevice(uint8_t type) { return type >= FT_SET_MODE && type <= FT_IDENTIFY; }
+static bool isAppToDevice(uint8_t type) { return type >= FT_SET_MODE && type <= FT_TEST_TEMPERATURE; }
 
 void deviceIdFromKey(const uint8_t psk[32], char out[13]) {
   static const uint8_t LABEL_DEVICE_ID[] = {'S', 'S', 'I', 'D'};
@@ -45,6 +48,27 @@ void deviceIdFromKey(const uint8_t psk[32], char out[13]) {
     out[i * 2 + 1] = HEX_DIGITS[mac[i] & 0x0F];
   }
   out[12] = '\0';
+  secureWipe(mac, sizeof(mac));
+}
+
+void deviceCloudPassword(const uint8_t psk[32], char out[33]) {
+  static const uint8_t LABEL[] = {'S', 'S', 'F', 'B'};
+  static const char* HEX_DIGITS = "0123456789abcdef";
+  uint8_t mac[32];
+  hmacSha256(psk, 32, LABEL, sizeof(LABEL), nullptr, 0, nullptr, 0, nullptr, 0, mac);
+  for (int i = 0; i < 16; i++) {
+    out[i * 2] = HEX_DIGITS[mac[i] >> 4];
+    out[i * 2 + 1] = HEX_DIGITS[mac[i] & 0x0F];
+  }
+  out[32] = '\0';
+  secureWipe(mac, sizeof(mac));
+}
+
+void wifiStorageKey(const uint8_t psk[32], uint8_t out[16]) {
+  static const uint8_t LABEL[] = {'S', 'S', 'W', 'F'};
+  uint8_t mac[32];
+  hmacSha256(psk, 32, LABEL, sizeof(LABEL), nullptr, 0, nullptr, 0, nullptr, 0, mac);
+  memcpy(out, mac, 16);
   secureWipe(mac, sizeof(mac));
 }
 

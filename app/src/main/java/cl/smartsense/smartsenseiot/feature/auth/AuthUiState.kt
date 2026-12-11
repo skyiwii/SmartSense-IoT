@@ -9,5 +9,7 @@ data class AuthUiState(
     val infoMessage: String? = null,
     /** La contraseña era correcta pero falta verificar el correo: se ofrece reenviarlo. */
     val needsEmailVerification: Boolean = false,
-    val isLoggedIn: Boolean = false
+    val isLoggedIn: Boolean = false,
+    /** Nombre para el saludo "Bienvenido, ...". */
+    val userName: String? = null
 )

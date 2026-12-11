@@ -3,7 +3,9 @@ package cl.smartsense.smartsenseiot.data.repository
 import cl.smartsense.smartsenseiot.domain.repository.AuthRepository
 import cl.smartsense.smartsenseiot.domain.repository.EmailNotVerifiedException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.tasks.await
@@ -46,12 +48,20 @@ class FirebaseAuthRepository(
         }
     }
 
-    override suspend fun register(name: String, email: String, password: String) {
+    override suspend fun register(name: String, email: String, password: String, termsVersion: String) {
         val result = firebaseAuth.createUserWithEmailAndPassword(email.trim(), password).await()
         val user = result.user ?: throw IllegalStateException("No se pudo obtener el usuario creado.")
         try {
+            // El nombre queda en el perfil de Auth (saludo) y en Firestore (perfil mínimo).
+            user.updateProfile(UserProfileChangeRequest.Builder().setDisplayName(name.trim()).build()).await()
             firestore.collection("usuarios").document(user.uid)
-                .set(profileData(name.trim(), user.email ?: email.trim()), SetOptions.merge())
+                .set(
+                    profileData(name.trim(), user.email ?: email.trim()) + mapOf(
+                        "terminosVersion" to termsVersion,
+                        "terminosAceptadosEn" to System.currentTimeMillis()
+                    ),
+                    SetOptions.merge()
+                )
                 .await()
             user.sendEmailVerification().await()
         } finally {
@@ -83,11 +93,36 @@ class FirebaseAuthRepository(
     override fun currentUserId(): String? =
         firebaseAuth.currentUser?.takeIf { it.isEmailVerified }?.uid
 
+    override suspend fun currentUserName(): String? {
+        val user = firebaseAuth.currentUser ?: return null
+        user.displayName?.takeIf { it.isNotBlank() }?.let { return it }
+        // Cuentas antiguas sin nombre en Auth: se lee el perfil.
+        return try {
+            firestore.collection("usuarios").document(user.uid).get().await().getString("nombre")
+                ?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    override fun currentUserEmail(): String? = firebaseAuth.currentUser?.email
+
+    override suspend fun reauthenticate(password: String) {
+        val user = firebaseAuth.currentUser ?: throw IllegalStateException("Sin sesión")
+        val email = user.email ?: throw IllegalStateException("Cuenta sin correo")
+        user.reauthenticate(EmailAuthProvider.getCredential(email, password)).await()
+    }
+
+    override suspend fun deleteCurrentUser() {
+        val user = firebaseAuth.currentUser ?: return
+        user.delete().await()
+    }
+
     private suspend fun authenticate(email: String, password: String): FirebaseUser =
         firebaseAuth.signInWithEmailAndPassword(email.trim(), password).await().user
             ?: throw IllegalStateException("No se pudo obtener el usuario autenticado.")
 
-    private fun profileData(name: String, email: String) = mapOf(
+    private fun profileData(name: String, email: String): Map<String, Any> = mapOf(
         "nombre" to name,
         "correo" to email,
         "rol" to "usuario",

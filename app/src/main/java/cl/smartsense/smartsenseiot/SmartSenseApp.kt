@@ -2,6 +2,7 @@ package cl.smartsense.smartsenseiot
 
 import android.app.Application
 import cl.smartsense.smartsenseiot.core.logging.SecureLog
+import cl.smartsense.smartsenseiot.data.local.SettingsStore
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.MemoryCacheSettings
@@ -11,6 +12,7 @@ class SmartSenseApp : Application() {
     override fun onCreate() {
         super.onCreate()
         SecureLog.init(this)
+        SettingsStore.init(this)
         configureFirestore()
     }
 

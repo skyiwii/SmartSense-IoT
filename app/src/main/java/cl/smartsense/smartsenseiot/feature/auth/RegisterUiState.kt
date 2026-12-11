@@ -6,6 +6,8 @@ data class RegisterUiState(
     val email: String = "",
     val password: String = "",
     val confirmPassword: String = "",
+    /** Cláusula de términos y privacidad aceptada (obligatoria). */
+    val acceptedTerms: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val isRegistered: Boolean = false

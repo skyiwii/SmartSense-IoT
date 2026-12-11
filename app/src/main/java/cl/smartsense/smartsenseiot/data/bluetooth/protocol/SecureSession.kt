@@ -35,6 +35,15 @@ object SspHandshake {
      */
     fun advertisedNameFor(psk: ByteArray): String = "SmartSense-" + deviceIdFor(psk).take(4).uppercase()
 
+    /** Correo de la cuenta de nube del dispositivo (la crea la app al vincularlo). */
+    fun deviceCloudEmail(psk: ByteArray): String = deviceIdFor(psk) + "@dispositivos.smartsense-iot.cl"
+
+    /** Contraseña de la cuenta de nube del dispositivo: derivada del código, nunca se guarda ni se muestra. */
+    fun deviceCloudPassword(psk: ByteArray): String =
+        SspCrypto.hmacSha256(psk, "SSFB".toByteArray(Charsets.US_ASCII))
+            .copyOf(16)
+            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
     /** Identificador seudónimo del dispositivo (no expone la dirección MAC). */
     fun deviceIdFor(psk: ByteArray): String =
         SspCrypto.hmacSha256(psk, Ssp.LABEL_DEVICE_ID)

@@ -9,4 +9,5 @@ sealed class AppDestination(val route: String) {
     data object Settings : AppDestination("settings")
     data object Manual : AppDestination("manual")
     data object Test : AppDestination("test")
+    data object About : AppDestination("about")
 }

@@ -1,7 +1,7 @@
-
 package cl.smartsense.smartsenseiot.feature.auth
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,248 +9,198 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import cl.smartsense.smartsenseiot.core.designsystem.components.HelperText
+import cl.smartsense.smartsenseiot.core.designsystem.components.InfoBanner
+import cl.smartsense.smartsenseiot.core.designsystem.components.PrimaryButton
 import cl.smartsense.smartsenseiot.core.designsystem.theme.AppColors
+import cl.smartsense.smartsenseiot.domain.legal.LegalTexts
 
 @Composable
 fun RegisterScreen(
-    onBackClick: () -> Unit,
-    onLoginClick: () -> Unit,
+    onBackClick: () -> Unit = {},
+    onLoginClick: () -> Unit = {},
     registerViewModel: RegisterViewModel = viewModel()
 ) {
-    val uiState by registerViewModel.uiState.collectAsState()
-    var passwordVisible by remember { mutableStateOf(false) }
-    var confirmPasswordVisible by remember { mutableStateOf(false) }
+    val uiState by registerViewModel.uiState.collectAsStateWithLifecycle()
+    var showTerms by rememberSaveable { mutableStateOf(false) }
+    val status = AppColors.status
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppColors.Background)
-            .padding(horizontal = 24.dp, vertical = 16.dp)
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(horizontal = 24.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth()) {
             IconButton(onClick = onBackClick) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Volver",
-                    tint = AppColors.TextPrimary
-                )
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
             }
-
-            Text(
-                text = "Crear Cuenta",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = AppColors.TextPrimary
-            )
         }
 
-        Spacer(modifier = Modifier.height(88.dp))
-
-        OutlinedTextField(
-            value = uiState.name,
-            onValueChange = registerViewModel::onNameChange,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Nombre") },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Text
-            ),
-            colors = fieldColors()
+        BrandHeader(
+            title = "Crea tu cuenta",
+            subtitle = "Con tu cuenta podrás ver tu dispositivo SmartSense desde cualquier lugar."
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(Modifier.height(20.dp))
 
-        OutlinedTextField(
-            value = uiState.email,
-            onValueChange = registerViewModel::onEmailChange,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Correo Electrónico") },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Email
-            ),
-            colors = fieldColors()
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        OutlinedTextField(
-            value = uiState.password,
-            onValueChange = registerViewModel::onPasswordChange,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Contraseña") },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            visualTransformation = if (passwordVisible) {
-                VisualTransformation.None
-            } else {
-                PasswordVisualTransformation()
-            },
-            trailingIcon = {
-                IconButton(
-                    onClick = { passwordVisible = !passwordVisible }
-                ) {
-                    Icon(
-                        imageVector = if (passwordVisible) {
-                            Icons.Default.VisibilityOff
-                        } else {
-                            Icons.Default.Visibility
-                        },
-                        contentDescription = "Mostrar u ocultar contraseña",
-                        tint = AppColors.TextSecondary
-                    )
-                }
-            },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password
-            ),
-            colors = fieldColors()
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        OutlinedTextField(
-            value = uiState.confirmPassword,
-            onValueChange = registerViewModel::onConfirmPasswordChange,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Confirmar contraseña") },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            visualTransformation = if (confirmPasswordVisible) {
-                VisualTransformation.None
-            } else {
-                PasswordVisualTransformation()
-            },
-            trailingIcon = {
-                IconButton(
-                    onClick = {
-                        confirmPasswordVisible = !confirmPasswordVisible
-                    }
-                ) {
-                    Icon(
-                        imageVector = if (confirmPasswordVisible) {
-                            Icons.Default.VisibilityOff
-                        } else {
-                            Icons.Default.Visibility
-                        },
-                        contentDescription = "Mostrar u ocultar confirmación",
-                        tint = AppColors.TextSecondary
-                    )
-                }
-            },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password
-            ),
-            colors = fieldColors()
-        )
-
-        uiState.errorMessage?.let { message ->
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = message,
-                color = AppColors.Error,
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Button(
-            onClick = registerViewModel::onRegisterClick,
-            enabled = !uiState.isLoading,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AppColors.Primary,
-                contentColor = AppColors.Background
-            )
+        Card(
+            modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            if (uiState.isLoading) {
-                CircularProgressIndicator(
-                    color = AppColors.Background
+            Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AuthTextField(
+                    value = uiState.name,
+                    onValueChange = registerViewModel::onNameChange,
+                    label = "Nombre",
+                    icon = Icons.Filled.Person,
+                    enabled = !uiState.isLoading
                 )
-            } else {
-                Text(
-                    text = "Registrarse",
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleLarge
+                AuthTextField(
+                    value = uiState.email,
+                    onValueChange = registerViewModel::onEmailChange,
+                    label = "Correo electrónico",
+                    icon = Icons.Filled.Email,
+                    keyboardType = KeyboardType.Email,
+                    enabled = !uiState.isLoading
                 )
+                PasswordField(
+                    value = uiState.password,
+                    onValueChange = registerViewModel::onPasswordChange,
+                    label = "Contraseña",
+                    icon = Icons.Filled.Lock,
+                    enabled = !uiState.isLoading
+                )
+                PasswordField(
+                    value = uiState.confirmPassword,
+                    onValueChange = registerViewModel::onConfirmPasswordChange,
+                    label = "Repite la contraseña",
+                    icon = Icons.Filled.LockReset,
+                    imeAction = ImeAction.Done,
+                    enabled = !uiState.isLoading
+                )
+                HelperText("Mínimo 8 caracteres, con mayúscula, minúscula y número. Mejor si es una frase larga.")
+
+                // Cláusula de términos y privacidad: obligatoria, nunca marcada por defecto.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Checkbox) {
+                            registerViewModel.onAcceptTermsChange(!uiState.acceptedTerms)
+                        },
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Checkbox(checked = uiState.acceptedTerms, onCheckedChange = null, modifier = Modifier.padding(top = 2.dp))
+                    Spacer(Modifier.padding(start = 8.dp))
+                    Text(LegalTexts.CONSENT_CLAUSE, style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { showTerms = true }) {
+                    Text("Leer términos y privacidad")
+                }
+
+                uiState.errorMessage?.let {
+                    InfoBanner(it, Icons.Filled.ErrorOutline, status.critical, status.criticalContainer)
+                }
+
+                PrimaryButton(
+                    text = "Crear cuenta",
+                    onClick = registerViewModel::onRegisterClick,
+                    enabled = uiState.acceptedTerms,
+                    loading = uiState.isLoading
+                )
+                HelperText("Te enviaremos un correo para confirmar que es tuyo.")
             }
         }
 
-        Spacer(modifier = Modifier.weight(1f))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 36.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "¿Ya tienes cuenta? ",
-                color = AppColors.TextPrimary,
-                fontWeight = FontWeight.SemiBold
-            )
-            androidx.compose.material3.TextButton(
-                onClick = onLoginClick
-            ) {
-                Text(
-                    text = "Iniciar Sesión",
-                    color = AppColors.Primary,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
+            Text("¿Ya tienes cuenta?", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = onLoginClick, enabled = !uiState.isLoading) { Text("Inicia sesión") }
         }
+    }
+
+    if (showTerms) {
+        TermsDialog(
+            onDismiss = { showTerms = false },
+            onAccept = {
+                registerViewModel.onAcceptTermsChange(true)
+                showTerms = false
+            }
+        )
     }
 }
 
+/** Texto completo de los términos (también se muestra desde "Acerca de"). */
 @Composable
-private fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = AppColors.Surface,
-    unfocusedContainerColor = AppColors.Surface,
-    focusedBorderColor = AppColors.Primary,
-    unfocusedBorderColor = AppColors.SurfaceElevated,
-    focusedTextColor = AppColors.TextPrimary,
-    unfocusedTextColor = AppColors.TextPrimary,
-    focusedPlaceholderColor = AppColors.TextSecondary,
-    unfocusedPlaceholderColor = AppColors.TextSecondary,
-    focusedTrailingIconColor = AppColors.TextSecondary,
-    unfocusedTrailingIconColor = AppColors.TextSecondary
-)
+fun TermsDialog(onDismiss: () -> Unit, onAccept: (() -> Unit)? = null) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(LegalTexts.TERMS_TITLE) },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LegalTexts.TERMS_SECTIONS.forEach { (heading, body) ->
+                    Text(heading, style = MaterialTheme.typography.titleSmall)
+                    Text(body, style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    "Versión ${LegalTexts.TERMS_VERSION}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            if (onAccept != null) {
+                TextButton(onClick = onAccept) { Text("Acepto") }
+            } else {
+                TextButton(onClick = onDismiss) { Text("Cerrar") }
+            }
+        },
+        dismissButton = if (onAccept != null) {
+            { TextButton(onClick = onDismiss) { Text("Cerrar") } }
+        } else {
+            null
+        }
+    )
+}

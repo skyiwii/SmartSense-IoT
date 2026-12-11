@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "ss_cloud_core.h"
 #include "ss_crypto.h"
 #include "ss_device.h"
 #include "ss_protocol.h"
@@ -95,6 +96,27 @@ static int selfTest() {
     evaluateRules(r, c, bits);
     if (bits != ACT_GREEN) { printf("  FAIL reglas normales\n"); failures++; } else printf("  PASS reglas normales\n");
   }
+  {  // Nube: cola, tiempo, JSON
+    using namespace ss::cloud;
+    static SampleQueue q;
+    Readings r; r.temperatureTenths = -55; r.humidity = 40; r.luminosity = 80;
+    for (int i = 0; i < 50; i++) q.push(1000 + i, r);
+    bool ok = q.count() == QUEUE_CAPACITY && q.at(0).takenMillis == 1002;
+    ok = ok && toEpochMillis(5000, 1765400000UL, 6000) == 1765400000000ULL - 1000;
+    ok = ok && retryDelayMs(1) == 30000 && retryDelayMs(3) == 120000 && retryDelayMs(30) == 600000;
+    static char body[3600];
+    size_t n = buildCommitBody(body, sizeof(body), "proj", "abc123def456", q, 0, BATCH_SIZE,
+                               1765400000UL, 1000, true, r, 1000, ACT_RED | ACT_BUZZER, 0);
+    ok = ok && n > 0 && strstr(body, "\"doubleValue\":-5.5") && strstr(body, "/estado/actual") &&
+         strstr(body, "\"buzzerOn\":{\"booleanValue\":true}") &&
+         strstr(body, "lecturas/5884666") && n < sizeof(body);
+    char token[16];
+    ok = ok && jsonString("{\n \"idToken\": \"abc.def\",", "idToken", token, sizeof(token)) && strcmp(token, "abc.def") == 0;
+    ok = ok && httpStatus("HTTP/1.0 200 OK\r\n") == 200 && httpStatus("garbage") == -1;
+    char email[64]; deviceEmail("abc123def456", email, sizeof(email));
+    ok = ok && strcmp(email, "abc123def456@dispositivos.smartsense-iot.cl") == 0;
+    if (ok) printf("  PASS nube (cola, tiempo, JSON)\n"); else { printf("  FAIL nube\n%s\n", body); failures++; }
+  }
   printf("RESULTADO: %d fallas\n", failures);
   return failures == 0 ? 0 : 1;
 }
@@ -116,12 +138,17 @@ static void fakeRandom(uint8_t* out, size_t n) {
 static void fakeNotify(const uint8_t* f, size_t n) { pendingOutput.push_back("N " + toHex(f, n)); }
 static void fakeApply(uint8_t bits) { lastActuators = bits; }
 static void fakeSave(const Config&) { configSaved = true; }
+static std::string savedWifi = "none";
+static bool fakeSaveWifi(const uint8_t* blob, size_t length) {
+  savedWifi = length == 0 ? "cleared" : std::string(reinterpret_cast<const char*>(blob), length);
+  return true;
+}
 
 static int emulate(const char* code) {
   uint8_t psk[32];
   derivePairingKey(code, psk);
   Device device;
-  Platform p{fakeMillis, fakeRandom, fakeNotify, fakeApply, fakeSave};
+  Platform p{fakeMillis, fakeRandom, fakeNotify, fakeApply, fakeSave, fakeSaveWifi};
   device.begin(psk, p, Config());
 
   char line[512];
@@ -146,6 +173,12 @@ static int emulate(const char* code) {
       device.onReadings(r, force != 0);
     } else if (cmd == "psk") {
       pendingOutput.push_back("P " + toHex(psk, 32));
+    } else if (cmd == "wifi") {
+      pendingOutput.push_back("W " + toHex(reinterpret_cast<const uint8_t*>(savedWifi.data()), savedWifi.size()));
+    } else if (cmd == "cloudpass") {
+      char pass[33];
+      deviceCloudPassword(psk, pass);
+      pendingOutput.push_back(std::string("C ") + pass);
     } else if (cmd == "deviceid") {
       char id[13];
       deviceIdFromKey(psk, id);
@@ -154,8 +187,9 @@ static int emulate(const char* code) {
 
     for (const std::string& o : pendingOutput) printf("%s\n", o.c_str());
     pendingOutput.clear();
-    printf("S %d %d %d %d %d %d\n.\n", device.actuators(), (int)device.mode(), device.bufferedCount(),
-           device.authenticated() ? 1 : 0, device.failSafeActive() ? 1 : 0, device.identifying() ? 1 : 0);
+    printf("S %d %d %d %d %d %d %d\n.\n", device.actuators(), (int)device.mode(), device.bufferedCount(),
+           device.authenticated() ? 1 : 0, device.failSafeActive() ? 1 : 0, device.identifying() ? 1 : 0,
+           device.testTemperatureActive() ? 1 : 0);
     fflush(stdout);
   }
   return 0;

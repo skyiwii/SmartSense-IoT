@@ -53,13 +53,26 @@ struct Platform {
   void (*applyActuators)(uint8_t bits);
   // Guarda la configuración en memoria no volátil (puede ser nullptr).
   void (*saveConfig)(const Config& config);
+  // Guarda (o borra, si length = 0) las credenciales WiFi recibidas por BLE.
+  // Formato: [largoSSID][SSID][largoClave][clave]. Devuelve false si no se pudo.
+  bool (*saveWifi)(const uint8_t* blob, size_t length);
 };
+
+// Indicadores del estado de la nube que informa el sketch (bits del byte "flags" de STATE).
+enum CloudFlag : uint8_t {
+  CLOUD_WIFI_CONFIGURED = 0x08,
+  CLOUD_SYNC_OK = 0x10,
+  CLOUD_ERROR = 0x20
+};
+static const uint8_t FLAG_TEST_TEMPERATURE = 0x40;
 
 class Device {
  public:
   static const uint32_t FAIL_SAFE_DELAY_MS = 10000UL;
   static const uint32_t BUFFER_INTERVAL_MS = 60000UL;
   static const uint8_t BUFFER_CAPACITY = 120;  // 2 horas a 1 muestra por minuto
+  static const uint8_t WIFI_BLOB_MAX = 102;    // 1 + 32 + 1 + 63 (+ relleno del último fragmento)
+  static const uint8_t TEST_TEMPERATURE_MAX_S = 30;
 
   void begin(const uint8_t psk[32], const Platform& platform, const Config& storedConfig);
 
@@ -82,6 +95,12 @@ class Device {
   uint8_t bufferedCount() const { return bufferCount_; }
   bool failSafeActive() const { return failSafe_; }
   bool identifying() const { return identifying_; }
+  bool testTemperatureActive() const { return testTempActive_; }
+  // Lecturas REALES de los sensores (nunca incluyen la temperatura de prueba).
+  const Readings& realReadings() const { return readings_; }
+
+  // El sketch informa el estado de WiFi/nube (CloudFlag); se envía a la app en STATE.
+  void setCloudFlags(uint8_t flags);
   uint32_t connectedAt() const { return connectedAt_; }
 
  private:
@@ -93,6 +112,10 @@ class Device {
   void sendSensor();
   void send(uint8_t type, const uint8_t* payload, size_t length);
   void bufferIfDue();
+  Readings effectiveReadings() const;
+  void handleWifiChunk(const SessionResult& r);
+  void handleWifiApply(const SessionResult& r);
+  void clearWifiBlob();
 
   DeviceSession session_;
   Platform platform_;
@@ -111,6 +134,17 @@ class Device {
   uint32_t identifyEndsAt_ = 0;
   uint32_t identifyLastToggle_ = 0;
   bool identifyPhase_ = false;
+
+  // Diagnóstico de temperatura (solo en modo PRUEBA).
+  bool testTempActive_ = false;
+  int16_t testTempTenths_ = 0;
+  uint32_t testTempEndsAt_ = 0;
+
+  // Credenciales WiFi en tránsito (llegan cifradas por BLE en fragmentos de 6 bytes).
+  uint8_t wifiBlob_[WIFI_BLOB_MAX];
+  uint32_t wifiChunks_ = 0;
+
+  uint8_t cloudFlags_ = 0;
 
   uint32_t testEndsAt_[3] = {0, 0, 0};
   bool testActive_[3] = {false, false, false};

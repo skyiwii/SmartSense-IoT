@@ -1,714 +1,319 @@
-
 package cl.smartsense.smartsenseiot.feature.dashboard
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.DeviceThermostat
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.WaterDrop
-import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.automirrored.filled.Rule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import cl.smartsense.smartsenseiot.core.designsystem.theme.AppColors
-import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cl.smartsense.smartsenseiot.core.designsystem.components.HelperText
+import cl.smartsense.smartsenseiot.core.designsystem.components.KeyValueRow
+import cl.smartsense.smartsenseiot.core.designsystem.components.LabeledSlider
+import cl.smartsense.smartsenseiot.core.designsystem.components.PrimaryButton
+import cl.smartsense.smartsenseiot.core.designsystem.components.ScreenScaffold
+import cl.smartsense.smartsenseiot.core.designsystem.components.SectionCard
+import cl.smartsense.smartsenseiot.core.designsystem.components.SwitchRow
+import cl.smartsense.smartsenseiot.core.designsystem.theme.AppColors
 import cl.smartsense.smartsenseiot.domain.model.IoTConfiguration
+import cl.smartsense.smartsenseiot.domain.model.TemperatureUnit
+import cl.smartsense.smartsenseiot.domain.model.ThemePreference
+import cl.smartsense.smartsenseiot.domain.model.formatTemperature
+import cl.smartsense.smartsenseiot.feature.auth.AuthViewModel
+import kotlin.math.roundToInt
 
-private val SettingsCardShape = RoundedCornerShape(18.dp)
-
-private val WarningColor = Color(0xFFFFB547)
-private val CriticalColor = Color(0xFFFF5252)
-private val GreenColor = Color(0xFF00E51B)
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onBackClick: () -> Unit,
-    iotViewModel: IoTViewModel
+    onAboutClick: () -> Unit,
+    onLogout: () -> Unit,
+    iotViewModel: IoTViewModel,
+    authViewModel: AuthViewModel
 ) {
+    val settings by iotViewModel.settings.collectAsStateWithLifecycle()
     val configuration by iotViewModel.configuration.collectAsStateWithLifecycle()
     val pairingConfigured by iotViewModel.pairingConfigured.collectAsStateWithLifecycle()
+    val expectedName by iotViewModel.expectedDeviceName.collectAsStateWithLifecycle()
+    val authState by authViewModel.uiState.collectAsStateWithLifecycle()
+    val unit = settings.temperatureUnit
+    val status = AppColors.status
 
-    var warningTemperature by remember { mutableFloatStateOf(30f) }
-    var criticalTemperature by remember { mutableFloatStateOf(35f) }
-
-    var humidityThreshold by remember { mutableFloatStateOf(70f) }
-    var luminosityThreshold by remember { mutableFloatStateOf(20f) }
-
-    var greenLedEnabled by remember { mutableStateOf(true) }
-    var redLedEnabled by remember { mutableStateOf(true) }
-    var buzzerEnabled by remember { mutableStateOf(true) }
-
+    // Borrador de reglas: se aplican al tocar "Guardar".
+    var warning by remember { mutableFloatStateOf(configuration.warningTemperature) }
+    var critical by remember { mutableFloatStateOf(configuration.criticalTemperature) }
+    var humidity by remember { mutableFloatStateOf(configuration.humidityThreshold) }
+    var light by remember { mutableFloatStateOf(configuration.luminosityThreshold) }
+    var greenOn by remember { mutableStateOf(configuration.greenLedEnabled) }
+    var redOn by remember { mutableStateOf(configuration.redLedEnabled) }
+    var buzzerOn by remember { mutableStateOf(configuration.buzzerEnabled) }
     LaunchedEffect(configuration) {
-        warningTemperature = configuration.warningTemperature
-        criticalTemperature = configuration.criticalTemperature
-        humidityThreshold = configuration.humidityThreshold
-        luminosityThreshold = configuration.luminosityThreshold
-        greenLedEnabled = configuration.greenLedEnabled
-        redLedEnabled = configuration.redLedEnabled
-        buzzerEnabled = configuration.buzzerEnabled
+        warning = configuration.warningTemperature
+        critical = configuration.criticalTemperature
+        humidity = configuration.humidityThreshold
+        light = configuration.luminosityThreshold
+        greenOn = configuration.greenLedEnabled
+        redOn = configuration.redLedEnabled
+        buzzerOn = configuration.buzzerEnabled
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppColors.Background)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        // Encabezado
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBackClick) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Volver",
-                    tint = AppColors.TextPrimary
-                )
-            }
+    var alias by rememberSaveable(settings.deviceAlias) { mutableStateOf(settings.deviceAlias) }
+    var confirmUnlink by remember { mutableStateOf(false) }
+    var showDelete by remember { mutableStateOf(false) }
 
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 4.dp)
-            ) {
-                Text(
-                    text = "Configuración",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = AppColors.TextPrimary
-                )
-                Text(
-                    text = "Personaliza las reglas de monitoreo",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AppColors.TextSecondary
-                )
-            }
+    ScreenScaffold(title = "Configuración", subtitle = "Personaliza la app y tu dispositivo", onBack = onBackClick) {
 
-            Icon(
-                imageVector = Icons.Default.Tune,
-                contentDescription = null,
-                tint = AppColors.Primary,
-                modifier = Modifier.size(25.dp)
-            )
-        }
-
-        // Resumen de la configuración
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = SettingsCardShape,
-            colors = CardDefaults.cardColors(
-                containerColor = AppColors.Surface
-            )
-        ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    modifier = Modifier.size(46.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    color = AppColors.SurfaceElevated
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = AppColors.Primary,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
+        // ------------------------------------------------------------ Apariencia
+        SectionCard(title = "Apariencia", icon = Icons.Filled.Palette) {
+            Text("Tema", style = MaterialTheme.typography.labelLarge)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                val options = listOf(ThemePreference.SYSTEM to "Sistema", ThemePreference.LIGHT to "Claro", ThemePreference.DARK to "Oscuro")
+                options.forEachIndexed { i, (value, label) ->
+                    SegmentedButton(
+                        selected = settings.theme == value,
+                        onClick = { iotViewModel.updateSettings { it.copy(theme = value) } },
+                        shape = SegmentedButtonDefaults.itemShape(index = i, count = options.size)
+                    ) { Text(label) }
                 }
-
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "Reglas automáticas",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = AppColors.TextPrimary
-                    )
-                    Text(
-                        text = "Los umbrales se utilizarán en el modo automático.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AppColors.TextSecondary
-                    )
+            }
+            Text("Unidad de temperatura", style = MaterialTheme.typography.labelLarge)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                TemperatureUnit.entries.forEachIndexed { i, value ->
+                    SegmentedButton(
+                        selected = unit == value,
+                        onClick = { iotViewModel.updateSettings { it.copy(temperatureUnit = value) } },
+                        shape = SegmentedButtonDefaults.itemShape(index = i, count = TemperatureUnit.entries.size)
+                    ) { Text(if (value == TemperatureUnit.CELSIUS) "Celsius (°C)" else "Fahrenheit (°F)") }
                 }
             }
         }
 
-        // Temperatura
-        SettingsSectionTitle(
-            title = "Temperatura",
-            subtitle = "Define cuándo se activa cada nivel de alerta."
-        )
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = SettingsCardShape,
-            colors = CardDefaults.cardColors(
-                containerColor = AppColors.Surface
+        // ------------------------------------------------------------ Alertas y conexión
+        SectionCard(title = "Alertas y conexión", icon = Icons.Filled.Notifications) {
+            SwitchRow(
+                title = "Avisarme si llega a nivel crítico",
+                description = "Notificación en el teléfono mientras la app está abierta o en segundo plano.",
+                checked = settings.criticalAlerts,
+                onCheckedChange = { v -> iotViewModel.updateSettings { it.copy(criticalAlerts = v) } }
             )
+            SwitchRow(
+                title = "Conectar automáticamente",
+                description = "Al abrir la app, se conecta sola con tu dispositivo.",
+                checked = settings.autoConnect,
+                onCheckedChange = { v -> iotViewModel.updateSettings { it.copy(autoConnect = v) } }
+            )
+        }
+
+        // ------------------------------------------------------------ Reglas automáticas
+        SectionCard(
+            title = "Reglas automáticas",
+            icon = Icons.AutoMirrored.Filled.Rule,
+            subtitle = "El dispositivo las aplica incluso sin la app"
         ) {
-            Column(
-                modifier = Modifier.padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                ThresholdRow(
-                    title = "Advertencia",
-                    subtitle = "Activa el LED rojo",
-                    valueText = "${warningTemperature.toInt()} °C",
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.WarningAmber,
-                            contentDescription = null,
-                            tint = WarningColor,
-                            modifier = Modifier.size(25.dp)
-                        )
-                    },
-                    sliderValue = warningTemperature,
-                    sliderRange = 0f..59f,
-                    onValueChange = {
-                        warningTemperature = it
-                        if (criticalTemperature <= it) {
-                            criticalTemperature = (it + 1f).coerceAtMost(60f)
-                        }
-                    },
-                    accentColor = WarningColor
-                )
-
-                SettingsDivider()
-
-                ThresholdRow(
-                    title = "Temperatura crítica",
-                    subtitle = "Activa el LED rojo y el buzzer",
-                    valueText = "${criticalTemperature.toInt()} °C",
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.DeviceThermostat,
-                            contentDescription = null,
-                            tint = CriticalColor,
-                            modifier = Modifier.size(25.dp)
-                        )
-                    },
-                    sliderValue = criticalTemperature,
-                    sliderRange = 1f..60f,
-                    onValueChange = {
-                        criticalTemperature = it.coerceAtLeast(
-                            warningTemperature + 1f
-                        )
-                    },
-                    accentColor = CriticalColor
-                )
-
-                Text(
-                    text = "La temperatura crítica siempre debe superar la de advertencia.",
-                    modifier = Modifier.padding(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 4.dp,
-                        bottom = 12.dp
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AppColors.TextSecondary
-                )
+            LabeledSlider(
+                title = "Advertencia (LED rojo)",
+                valueText = formatTemperature(warning, unit, 0),
+                value = warning,
+                range = 0f..60f,
+                onValueChange = { warning = it.roundToInt().toFloat() },
+                color = status.warning
+            )
+            LabeledSlider(
+                title = "Crítico (buzzer)",
+                valueText = formatTemperature(critical, unit, 0),
+                value = critical,
+                range = 0f..70f,
+                onValueChange = { critical = it.roundToInt().toFloat() },
+                color = status.critical
+            )
+            LabeledSlider(
+                title = "Humedad alta desde",
+                valueText = "${humidity.toInt()} %",
+                value = humidity,
+                range = 0f..100f,
+                onValueChange = { humidity = it.roundToInt().toFloat() },
+                color = status.humidity
+            )
+            LabeledSlider(
+                title = "Poca luz bajo",
+                valueText = "${light.toInt()} %",
+                value = light,
+                range = 0f..100f,
+                onValueChange = { light = it.roundToInt().toFloat() },
+                color = status.light
+            )
+            SwitchRow("Usar LED verde", greenOn, { greenOn = it })
+            SwitchRow("Usar LED rojo", redOn, { redOn = it })
+            SwitchRow("Usar buzzer", buzzerOn, { buzzerOn = it }, description = "Si lo apagas, el nivel crítico no sonará.")
+            val draft = IoTConfiguration(warning, critical, humidity, light, greenOn, redOn, buzzerOn)
+            draft.validate()?.let { HelperText(it, status.critical) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = {
+                    val d = IoTConfiguration()
+                    warning = d.warningTemperature; critical = d.criticalTemperature
+                    humidity = d.humidityThreshold; light = d.luminosityThreshold
+                    greenOn = true; redOn = true; buzzerOn = true
+                }) { Text("Valores de fábrica") }
             }
-        }
-
-        // Otros sensores
-        SettingsSectionTitle(
-            title = "Otros sensores",
-            subtitle = "Umbrales disponibles para futuras reglas."
-        )
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = SettingsCardShape,
-            colors = CardDefaults.cardColors(
-                containerColor = AppColors.Surface
-            )
-        ) {
-            Column {
-                ThresholdRow(
-                    title = "Humedad",
-                    subtitle = "Umbral de referencia",
-                    valueText = "${humidityThreshold.toInt()} %",
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.WaterDrop,
-                            contentDescription = null,
-                            tint = AppColors.Primary,
-                            modifier = Modifier.size(25.dp)
-                        )
-                    },
-                    sliderValue = humidityThreshold,
-                    sliderRange = 0f..100f,
-                    onValueChange = { humidityThreshold = it }
-                )
-
-                SettingsDivider()
-
-                ThresholdRow(
-                    title = "Luminosidad",
-                    subtitle = "Umbral de referencia",
-                    valueText = "${luminosityThreshold.toInt()} %",
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.LightMode,
-                            contentDescription = null,
-                            tint = AppColors.Primary,
-                            modifier = Modifier.size(25.dp)
-                        )
-                    },
-                    sliderValue = luminosityThreshold,
-                    sliderRange = 0f..100f,
-                    onValueChange = { luminosityThreshold = it }
-                )
-            }
-        }
-
-        // Actuadores
-        SettingsSectionTitle(
-            title = "Actuadores",
-            subtitle = "Habilita o deshabilita cada indicador."
-        )
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = SettingsCardShape,
-            colors = CardDefaults.cardColors(
-                containerColor = AppColors.Surface
-            )
-        ) {
-            Column {
-                ActuatorSettingRow(
-                    title = "LED verde",
-                    subtitle = "Indica condiciones normales",
-                    indicatorColor = GreenColor,
-                    checked = greenLedEnabled,
-                    onCheckedChange = { greenLedEnabled = it },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = GreenColor
-                        )
-                    }
-                )
-
-                SettingsDivider()
-
-                ActuatorSettingRow(
-                    title = "LED rojo",
-                    subtitle = "Indica una condición de alerta",
-                    indicatorColor = CriticalColor,
-                    checked = redLedEnabled,
-                    onCheckedChange = { redLedEnabled = it },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.WarningAmber,
-                            contentDescription = null,
-                            tint = CriticalColor
-                        )
-                    }
-                )
-
-                SettingsDivider()
-
-                ActuatorSettingRow(
-                    title = "Buzzer",
-                    subtitle = "Alarma sonora en estado crítico",
-                    indicatorColor = AppColors.Primary,
-                    checked = buzzerEnabled,
-                    onCheckedChange = { buzzerEnabled = it },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.NotificationsActive,
-                            contentDescription = null,
-                            tint = AppColors.Primary
-                        )
-                    }
-                )
-            }
-        }
-
-        // Restablecer
-        Button(
-            onClick = {
-                val defaultConfiguration = IoTConfiguration()
-
-                warningTemperature = defaultConfiguration.warningTemperature
-                criticalTemperature = defaultConfiguration.criticalTemperature
-                humidityThreshold = defaultConfiguration.humidityThreshold
-                luminosityThreshold = defaultConfiguration.luminosityThreshold
-
-                greenLedEnabled = defaultConfiguration.greenLedEnabled
-                redLedEnabled = defaultConfiguration.redLedEnabled
-                buzzerEnabled = defaultConfiguration.buzzerEnabled
-
-                iotViewModel.saveConfiguration(defaultConfiguration)
-            },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AppColors.SurfaceElevated,
-                contentColor = AppColors.TextPrimary
-            )
-        ) {
-            Icon(
-                imageVector = Icons.Default.RestartAlt,
-                contentDescription = null,
-                modifier = Modifier
-                    .padding(end = 8.dp)
-                    .size(20.dp)
-            )
-            Text(
-                text = "Restablecer valores por defecto",
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(vertical = 4.dp)
+            PrimaryButton(
+                text = "Guardar reglas",
+                enabled = draft.validate() == null && draft != configuration,
+                onClick = { iotViewModel.saveConfiguration(draft) }
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-
-        Button(
-            onClick = {
-                iotViewModel.saveConfiguration(
-                    IoTConfiguration(
-                        warningTemperature = warningTemperature,
-                        criticalTemperature = criticalTemperature,
-                        humidityThreshold = humidityThreshold,
-                        luminosityThreshold = luminosityThreshold,
-                        greenLedEnabled = greenLedEnabled,
-                        redLedEnabled = redLedEnabled,
-                        buzzerEnabled = buzzerEnabled
-                    )
-                )
-            },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp)
-        ) {
-            Text(
-                text = "Guardar configuración",
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-        }
-
-        // Seguridad del enlace
-        SettingsSectionTitle(
-            title = "Seguridad del enlace",
-            subtitle = "Código de la etiqueta del dispositivo: lo autentica, cifra la comunicación y lo identifica."
-        )
-        PairingSecurityCard(
-            configured = pairingConfigured,
-            onSave = iotViewModel::savePairingCode,
-            onForget = iotViewModel::forgetPairing
-        )
-    }
-}
-
-@Composable
-private fun PairingSecurityCard(
-    configured: Boolean,
-    onSave: (String, (String?) -> Unit) -> Unit,
-    onForget: () -> Unit
-) {
-    var code by remember { mutableStateOf("") }
-    var visible by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    var feedback by remember { mutableStateOf<String?>(null) }
-    var feedbackIsError by remember { mutableStateOf(false) }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = SettingsCardShape,
-        colors = CardDefaults.cardColors(containerColor = AppColors.Surface)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = null,
-                    tint = if (configured) GreenColor else WarningColor,
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = if (configured) "Código configurado (guardado cifrado en el teléfono)" else "Sin código de emparejamiento",
-                    modifier = Modifier.padding(start = 8.dp),
-                    color = AppColors.TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-            Text(
-                text = "Ingresa el código impreso en la etiqueta del dispositivo (en el Arduino es PAIRING_CODE " +
-                        "de config.h). Mínimo 10 caracteres con letras y números. Nunca se envía por Bluetooth.",
-                color = AppColors.TextSecondary,
-                style = MaterialTheme.typography.bodySmall
-            )
-
+        // ------------------------------------------------------------ Dispositivo
+        SectionCard(title = "Mi dispositivo", icon = Icons.Filled.Devices) {
             OutlinedTextField(
-                value = code,
-                onValueChange = { code = it.take(64); feedback = null },
-                modifier = Modifier.fillMaxWidth(),
+                value = alias,
+                onValueChange = { alias = it.take(30) },
+                label = { Text("Nombre para mostrar (ej.: Dormitorio)") },
                 singleLine = true,
-                placeholder = { Text(if (configured) "Nuevo código (opcional)" else "Código de emparejamiento") },
-                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                trailingIcon = {
-                    IconButton(onClick = { visible = !visible }) {
-                        Icon(
-                            imageVector = if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = "Mostrar u ocultar código",
-                            tint = AppColors.TextSecondary
-                        )
-                    }
-                },
-                shape = RoundedCornerShape(14.dp)
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
             )
-
-            feedback?.let {
-                Text(
-                    text = it,
-                    color = if (feedbackIsError) AppColors.Error else AppColors.Success,
-                    style = MaterialTheme.typography.bodySmall
-                )
+            if (alias != settings.deviceAlias) {
+                TextButton(onClick = { iotViewModel.updateSettings { it.copy(deviceAlias = alias) } }) { Text("Guardar nombre") }
             }
+            if (pairingConfigured) {
+                expectedName?.let { KeyValueRow("Nombre Bluetooth", it) }
+                OutlinedButton(onClick = { confirmUnlink = true }) { Text("Desvincular este dispositivo") }
+                HelperText("Úsalo si vas a regalar o vender el dispositivo: lo libera de tu cuenta.")
+            } else {
+                HelperText("Aún no hay un dispositivo vinculado.")
+            }
+        }
 
-            Button(
+        // ------------------------------------------------------------ Cuenta
+        SectionCard(title = "Cuenta", icon = Icons.Filled.Person) {
+            authState.userName?.let { KeyValueRow("Nombre", it) }
+            authViewModel.currentEmail()?.let { KeyValueRow("Correo", it) }
+            OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
+                androidx.compose.material3.Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                Text("  Cerrar sesión")
+            }
+            TextButton(onClick = { showDelete = true }) {
+                androidx.compose.material3.Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = status.critical)
+                Text("  Eliminar mi cuenta y mis datos", color = status.critical)
+            }
+        }
+
+        SectionCard(title = "Acerca de, términos y privacidad", icon = Icons.Filled.Info, onClick = onAboutClick)
+    }
+
+    if (confirmUnlink) {
+        AlertDialog(
+            onDismissRequest = { confirmUnlink = false },
+            title = { Text("¿Desvincular el dispositivo?") },
+            text = { Text("Se borrará el código de este teléfono y el dispositivo quedará libre para otra cuenta. Su historial en la nube se conserva mientras tu cuenta exista.") },
+            confirmButton = {
+                TextButton(onClick = { iotViewModel.forgetPairing(); confirmUnlink = false }) { Text("Desvincular") }
+            },
+            dismissButton = { TextButton(onClick = { confirmUnlink = false }) { Text("Cancelar") } }
+        )
+    }
+
+    if (showDelete) {
+        DeleteAccountDialog(
+            onDismiss = { showDelete = false },
+            iotViewModel = iotViewModel,
+            authViewModel = authViewModel,
+            onDeleted = {
+                // La sesión ya se cerró: la navegación vuelve sola al inicio de sesión.
+                showDelete = false
+                iotViewModel.onLogout()
+            }
+        )
+    }
+}
+
+/** Eliminación definitiva: contraseña → borrar datos (nube y teléfono) → borrar cuenta. */
+@Composable
+private fun DeleteAccountDialog(
+    onDismiss: () -> Unit,
+    iotViewModel: IoTViewModel,
+    authViewModel: AuthViewModel,
+    onDeleted: () -> Unit
+) {
+    var password by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val status = AppColors.status
+
+    AlertDialog(
+        onDismissRequest = { if (!working) onDismiss() },
+        title = { Text("Eliminar cuenta") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Se borrarán para siempre tu cuenta, tu historial, tus reglas y la vinculación del dispositivo. No se puede deshacer.")
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it.take(128); error = null },
+                    label = { Text("Tu contraseña") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    enabled = !working
+                )
+                error?.let { Text(it, color = status.critical, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = password.isNotBlank() && !working,
                 onClick = {
-                    saving = true
-                    onSave(code) { error ->
-                        saving = false
-                        feedbackIsError = error != null
-                        feedback = error ?: "Código guardado. Ve a Conexiones y busca tu dispositivo."
-                        if (error == null) code = ""
+                    working = true
+                    authViewModel.confirmPassword(password) { authError ->
+                        if (authError != null) {
+                            working = false
+                            error = authError
+                            return@confirmPassword
+                        }
+                        iotViewModel.deleteAccountData { dataError ->
+                            if (dataError != null) {
+                                working = false
+                                error = dataError
+                                return@deleteAccountData
+                            }
+                            authViewModel.deleteAccount { accountError ->
+                                working = false
+                                if (accountError != null) error = accountError else onDeleted()
+                            }
+                        }
                     }
-                },
-                enabled = !saving && code.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Text(if (saving) "Protegiendo clave..." else "Guardar código", fontWeight = FontWeight.Bold)
-            }
-
-            if (configured) {
-                Button(
-                    onClick = {
-                        onForget()
-                        feedbackIsError = false
-                        feedback = "Dispositivo desvinculado de tu cuenta y de este teléfono."
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AppColors.SurfaceElevated,
-                        contentColor = AppColors.TextPrimary
-                    )
-                ) {
-                    Text("Desvincular dispositivo", fontWeight = FontWeight.Bold)
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsSectionTitle(
-    title: String,
-    subtitle: String
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = AppColors.TextPrimary
-        )
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = AppColors.TextSecondary
-        )
-    }
-}
-
-@Composable
-private fun ThresholdRow(
-    title: String,
-    subtitle: String,
-    valueText: String,
-    icon: @Composable () -> Unit,
-    sliderValue: Float,
-    sliderRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit,
-    accentColor: Color = AppColors.Primary
-) {
-    Column(
-        modifier = Modifier.padding(
-            horizontal = 14.dp,
-            vertical = 12.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                modifier = Modifier.size(42.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = AppColors.SurfaceElevated
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    icon()
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 11.dp)
-            ) {
-                Text(
-                    text = title,
-                    color = AppColors.TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    text = subtitle,
-                    color = AppColors.TextSecondary,
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-
-            Text(
-                text = valueText,
-                color = accentColor,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleSmall
-            )
-        }
-
-        Slider(
-            value = sliderValue,
-            onValueChange = onValueChange,
-            valueRange = sliderRange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(32.dp)
-        )
-    }
-}
-
-@Composable
-private fun ActuatorSettingRow(
-    title: String,
-    subtitle: String,
-    indicatorColor: Color,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    icon: @Composable () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            modifier = Modifier.size(42.dp),
-            shape = RoundedCornerShape(12.dp),
-            color = AppColors.SurfaceElevated
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                icon()
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 11.dp)
-        ) {
-            Text(
-                text = title,
-                color = AppColors.TextPrimary,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Text(
-                text = subtitle,
-                color = AppColors.TextSecondary,
-                style = MaterialTheme.typography.labelSmall
-            )
-        }
-
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
-    }
-}
-
-@Composable
-private fun SettingsDivider() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .height(1.dp)
-            .background(AppColors.Background)
+            ) { Text(if (working) "Eliminando..." else "Eliminar", color = status.critical) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !working) { Text("Cancelar") } }
     )
 }

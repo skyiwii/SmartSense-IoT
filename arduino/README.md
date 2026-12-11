@@ -1,107 +1,113 @@
-# Firmware SmartSense para Arduino UNO R4 WiFi
+# Firmware SmartSense 3.0 para Arduino UNO R4 WiFi
 
-Firmware listo para el circuito real. Funciona **sin circuito** (sensores simulados) para probar
-la conexión desde ya, y se adapta al circuito cambiando solo `config.h`.
-La instalación paso a paso está en `docs/GUIA_INSTALACION.md`.
+Firmware de producto: lee el **DHT21** y la **LDR**, aplica las reglas automáticas, se comunica con la
+app por **Bluetooth cifrado** y, cuando nadie está conectado, sube sus mediciones a **Firebase por WiFi**.
 
-## 1. Configuración (`SmartSenseArduino/config.h`)
+## 1. Bibliotecas (Arduino IDE → Gestor de bibliotecas)
+
+| Biblioteca | Para qué |
+|---|---|
+| **ArduinoBLE** | Bluetooth Low Energy |
+| **DHT sensor library** (Adafruit) + **Adafruit Unified Sensor** | Sensor DHT21 |
+| WiFiS3, EEPROM | Vienen con el paquete *Arduino UNO R4 Boards* |
+
+Placa: *Arduino UNO R4 WiFi*. Si el Bluetooth no inicia, actualizar el módulo con
+*Herramientas → Firmware Updater*.
+
+## 2. Configuración (`SmartSenseArduino/config.h`)
 
 | Opción | Valor | Para qué sirve |
 |---|---|---|
-| `PAIRING_CODE` | Texto de 10–64 caracteres, con letras y números | "Código de la etiqueta". Debe ser idéntico al que se ingresa en la app. Sin él no se inicia el Bluetooth |
-| `SENSOR_MODE` | `0` simulado · `1` DHT22 + LDR · `2` TMP36/LM35 + LDR | Origen de las mediciones |
-| `PIN_*` | Pines | Ver tabla de conexiones |
-| `LDR_INVERTED` | `0` / `1` | Úsalo si más luz da un % menor |
-| `SENSOR_READ_INTERVAL_MS` | 2000 | Cada cuánto se leen los sensores |
-| `HEARTBEAT_INTERVAL_MS` | 10000 | Envío periódico aunque los valores no cambien |
-| `AUTH_TIMEOUT_MS` | 10000 | Desconecta a quien no se autentica a tiempo |
+| `PAIRING_CODE` | 10–64 caracteres con letras y números, **distinto en cada unidad** | Código impreso en la caja. Se escribe igual en la app (mayúsculas incluidas). De él salen la clave Bluetooth, el nombre `SmartSense-XXXX`, el ID y la cuenta de nube |
+| `SENSOR_MODE` | `1` DHT21 + LDR (producto) · `2` TMP36/LM35 + LDR · `0` simulado (solo laboratorio) | Origen de las mediciones |
+| `PIN_*` | Ver tabla de conexiones | |
+| `LDR_INVERTED` | `0` / `1` | Si más luz da un % menor |
+| `BUZZER_FREQUENCY_HZ` | 2000 | Tono del buzzer pasivo |
+| `BLE_IDLE_BEFORE_WIFI_MS` | 15000 | Tiempo sin app antes de permitir la subida por WiFi |
+| `ENABLE_WIFI_CLOUD` | `1` / `0` | Envío directo a Firebase |
+| `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID` | Los de `google-services.json` | Identificadores públicos del proyecto |
 | `DEBUG_SERIAL` | `1` / `0` | Mensajes en el Monitor Serie (nunca muestra claves) |
 
-No publiques `config.h` con un código real en un repositorio público.
+**La red WiFi no se escribe aquí**: el usuario la entrega desde la app (*Mi dispositivo → WiFi del
+dispositivo*) y queda cifrada en la EEPROM. No publiques `config.h` con un código real.
 
-## 2. Conexiones del circuito
+## 3. Conexiones
 
-| Componente | Pin UNO R4 | Conexión |
+| Componente | Pin | Conexión |
 |---|---|---|
-| LDR | A0 | 5V → LDR → **A0** → resistencia 10 kΩ → GND |
-| DHT22 (modo 1) | D2 | VCC 5V, GND, datos a **D2** con pull-up de 10 kΩ |
-| TMP36 (modo 2) | A1 | VCC 5V, GND, salida a **A1** (para LM35 cambia la fórmula en `readSensors()`) |
-| LED verde | D5 | **D5** → resistencia 220 Ω → ánodo LED; cátodo a GND |
-| LED rojo | D6 | **D6** → resistencia 220 Ω → ánodo LED; cátodo a GND |
-| Buzzer activo | D7 | **D7** → (+) buzzer; (−) a GND |
+| DHT21 / AM2301 | D2 | Rojo → 5V · Negro → GND · Amarillo → **D2** · **10 kΩ entre D2 y 5V** |
+| LDR | A0 | 5V → LDR → **A0** → 10 kΩ → GND |
+| LED verde | D8 | **D8** → **1 kΩ** → ánodo; cátodo → GND |
+| LED rojo | D9 | **D9** → **1 kΩ** → ánodo; cátodo → GND |
+| Buzzer pasivo | D3 | **D3** → (+); (−) → GND |
 
-Para el modo 1 instala también la biblioteca **DHT sensor library** (Adafruit).
+> **Corrección de hardware:** el UNO R4 entrega como máximo **8 mA por pin**. Con 220 Ω un LED consume
+> ~12 mA: usa 1 kΩ (o 470 Ω como mínimo). Si tu buzzer es magnético, conéctalo con un transistor
+> NPN (2N2222/BC547, base con 1 kΩ) y un diodo 1N4148 en paralelo.
 
-## 3. Reglas de funcionamiento
+## 4. Reglas de funcionamiento
 
 ### Modos
 
-| Modo | Quién decide los actuadores | Notas |
+| Modo | Quién decide | Notas |
 |---|---|---|
-| **AUTO** (por defecto) | El Arduino, con las reglas de abajo | Funciona aunque la app esté cerrada |
-| **MANUAL** | La app, actuador por actuador | Los sensores no cambian los actuadores |
-| **PRUEBA** | La app enciende un actuador 1–10 s | El Arduino lo apaga solo al terminar |
+| **AUTO** (por defecto) | El Arduino, con las reglas | Funciona aunque no haya teléfono ni internet |
+| **MANUAL** | La app | Si se pierde la app 10 s, vuelve a AUTO |
+| **PRUEBA** | La app: actuador 1–10 s o **temperatura simulada 1–30 s** | Lo simulado no se guarda ni se sube |
 
 ### Reglas del modo AUTO
 
-Valores por defecto (se cambian en la app, *Configuración*, y se guardan en la EEPROM del Arduino):
-
 | Condición | Resultado |
 |---|---|
-| Todo normal | LED **verde** encendido |
-| Temperatura ≥ 30 °C **o** humedad ≥ 70 % **o** luminosidad ≤ 20 % (advertencia) | LED **rojo** encendido, verde apagado |
-| Temperatura ≥ 35 °C (crítico) | LED **rojo** + **buzzer** |
-| Actuador deshabilitado en la configuración | Nunca se enciende en AUTO |
-| Sin ninguna medición válida | Se mantiene el estado anterior |
+| Todo normal | LED **verde** |
+| Temp. ≥ 30 °C **o** humedad ≥ 70 % **o** luz ≤ 20 % | LED **rojo** |
+| Temp. ≥ 35 °C | LED **rojo** + **buzzer** en pulsos |
 
-### Seguridad y continuidad
+Los límites se cambian en la app y se guardan en la EEPROM.
 
-| Situación | Comportamiento |
-|---|---|
-| Alguien se conecta sin el código correcto | Se rechaza; tras 5 intentos fallidos se bloquea 30 s |
-| Se conecta pero no se autentica en 10 s | Se desconecta |
-| Se pierde la app estando en MANUAL o PRUEBA | A los 10 s vuelve a AUTO (contingencia) y lo informa al reconectar |
-| Sin app conectada | Guarda 1 medición por minuto (hasta 120 = 2 horas) y las entrega al reconectar |
-| La app pide **Identificar** | Pitido corto y parpadeo verde/rojo durante 5 s; luego vuelve a su estado |
-| Reinicio del Arduino | Recupera los umbrales desde la EEPROM y arranca en AUTO |
+### Bluetooth y WiFi por turnos
 
-## 4. Identidad del dispositivo (lógica de producto)
+El UNO R4 WiFi tiene **una sola radio** (ESP32-S3) y no puede usar Bluetooth y WiFi a la vez:
 
-Cada dispositivo se reconoce sin depender de algo que se pueda falsificar:
+1. Con la app conectada: solo Bluetooth (lectura en vivo). La app sube los datos a la nube.
+2. Sin app durante 15 s: cada 5 minutos el Bluetooth se pausa unos segundos, el dispositivo se
+   conecta a la red, sube sus mediciones por HTTPS y vuelve a anunciarse por Bluetooth.
+3. Si algo falla, reintenta **siempre**: WiFi cada 30 s, 1, 2, 4, 8 y luego 10 min; Bluetooth cada 30 s.
+4. Sin internet guarda hasta 48 mediciones (4 horas) y las sube al volver.
 
-1. **Etiqueta**: el código de emparejamiento es lo que en un producto real vendría impreso en
-   una etiqueta o código QR del equipo (como la clave de un router).
-2. **Nombre Bluetooth**: `SmartSense-XXXX` se calcula a partir de ese código. La app hace el mismo
-   cálculo y marca ese equipo como *"Tu dispositivo"* en la búsqueda. El nombre se muestra en el
-   Monitor Serie al encender: anótalo en la etiqueta.
-3. **Autenticación mutua**: aunque otro equipo copie el nombre, no puede completar la autenticación
-   sin el código. El nombre solo ayuda a encontrarlo; la prueba real es criptográfica.
-4. **Identificar**: botón de la app que hace parpadear y sonar el equipo (igual que una impresora
-   que imprime una página de prueba).
-5. **Propiedad**: al conectarse por primera vez, el dispositivo queda vinculado a la cuenta del usuario
-   en Firebase; otra cuenta no puede usarlo hasta que el dueño lo desvincule.
-
-## 5. Mensajes del Monitor Serie (115200 baudios)
+## 5. Monitor Serie (115200 baudios)
 
 | Mensaje | Significado |
 |---|---|
-| `ERROR: define PAIRING_CODE...` | Falta el código o es débil (el LED integrado parpadea rápido) |
-| `Nombre BLE (etiqueta del producto): SmartSense-XXXX` | Nombre que debe coincidir con el de la app |
-| `SmartSense listo: anunciando servicio BLE` | Esperando conexión |
-| `Central conectado; esperando autenticacion` | La app se conectó |
-| `Autenticacion no completada a tiempo` | Se desconectó a un central sin el código |
-| `Configuracion guardada en EEPROM` | La app envió nuevos umbrales |
-| `ERROR: no se pudo iniciar BLE` | Actualizar el firmware del módulo (*Firmware Updater*) |
+| `Nombre BLE (etiqueta del producto): SmartSense-XXXX` | Debe coincidir con el que muestra la app |
+| `ID del dispositivo: ...` | ID de 12 caracteres usado en la nube |
+| `DHT21: 23.4 C, 51 % | Luz: 40 %` | Mediciones (cada 10 s) |
+| `ERROR: el DHT21 no entrega una lectura completa` | Revisa cableado y pull-up |
+| `Ventana WiFi terminada: OK` | Datos subidos a Firebase |
+| `Ventana WiFi terminada: sin conexion WiFi` | Red apagada, lejos o contraseña incorrecta |
+| `... sin hora de internet` | La red no tiene salida a internet |
+| `... cuenta del dispositivo rechazada (vinculalo desde la app)` | Aún no se vincula desde la app con internet |
+| `... error al subir` | Firestore rechazó los datos (revisa que las reglas estén publicadas) |
 
-LED integrado: **encendido** = enlace autenticado · **apagado** = sin conexión · **parpadeo rápido** = falta el código.
+LED integrado: encendido = enlace autenticado · apagado = sin conexión · parpadeo rápido = falta el código.
 
 ## 6. Archivos
 
 | Archivo | Contenido |
 |---|---|
-| `SmartSenseArduino.ino` | BLE, pines, sensores, EEPROM, identidad y ciclo principal |
-| `config.h` | Lo único que debes editar |
-| `ss_device.*` | Modos, reglas AUTO, contingencia, búfer offline e identificación |
-| `ss_protocol.*` | Autenticación y cifrado (idéntico a la app) |
-| `ss_crypto.*` | AES-128, SHA-256, HMAC y PBKDF2 sin bibliotecas externas |
-| `../test/host_emulator.cpp` | Pruebas del núcleo en el PC (vectores oficiales y emulador) |
+| `SmartSenseArduino.ino` | Pines, sensores, BLE, EEPROM, WiFi cifrado, turnos y ciclo principal |
+| `config.h` | Lo único que se edita por unidad |
+| `ss_device.*` | Modos, reglas, contingencia, búfer, identificar, WiFi y diagnóstico |
+| `ss_protocol.*` | Protocolo seguro SSP v1 (idéntico a la app) |
+| `ss_crypto.*` | AES-128, SHA-256, HMAC, PBKDF2 |
+| `ss_cloud_core.*` | Cola, hora, reintentos y JSON de Firestore |
+| `ss_cloud.*` | Ventana WiFi y HTTPS |
+| `../test/host_emulator.cpp` | Autoprueba y emulador en PC |
+
+### Probar el núcleo en el PC
+
+```bash
+g++ -std=c++17 -I SmartSenseArduino SmartSenseArduino/ss_crypto.cpp SmartSenseArduino/ss_protocol.cpp \
+    SmartSenseArduino/ss_device.cpp SmartSenseArduino/ss_cloud_core.cpp test/host_emulator.cpp -o test/host_emulator
+./test/host_emulator selftest
+```

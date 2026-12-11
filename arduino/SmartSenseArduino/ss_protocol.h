@@ -42,7 +42,10 @@ enum FrameType : uint8_t {
   FT_SYNC_REQUEST = 0x13,
   FT_PING = 0x14,
   FT_TEST_ACTUATOR = 0x15,
-  FT_IDENTIFY = 0x16  // parpadeo + pitido para reconocer el dispositivo físico
+  FT_IDENTIFY = 0x16,         // parpadeo + pitido para reconocer el dispositivo físico
+  FT_WIFI_CHUNK = 0x17,       // fragmento cifrado de las credenciales WiFi
+  FT_WIFI_APPLY = 0x18,       // aplica (o borra, si largo = 0) las credenciales WiFi
+  FT_TEST_TEMPERATURE = 0x19  // diagnóstico: aplica las reglas con una temperatura de prueba
 };
 
 enum AuthFail : uint8_t {
@@ -69,6 +72,13 @@ void derivePairingKey(const char* pairingCode, uint8_t psk[32]);
 // ID seudónimo del dispositivo (12 caracteres hex), igual que SspHandshake.deviceIdFor en la app.
 // El nombre BLE es "SmartSense-" + los 4 primeros en mayúscula.
 void deviceIdFromKey(const uint8_t psk[32], char out[13]);
+
+// Contraseña de la cuenta de nube del dispositivo (32 caracteres hex), igual que
+// SspHandshake.deviceCloudPassword en la app. La cuenta la crea la app al vincular.
+void deviceCloudPassword(const uint8_t psk[32], char out[33]);
+
+// Clave para cifrar las credenciales WiFi guardadas en la EEPROM.
+void wifiStorageKey(const uint8_t psk[32], uint8_t out[16]);
 
 // Resultado de procesar una trama recibida.
 struct SessionResult {

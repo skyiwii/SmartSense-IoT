@@ -44,6 +44,14 @@ class SimulatedDevice(
 
     private val testEndsAt = mutableMapOf<Actuator, Long>()
     private var identifyEndsAt = 0L
+    private val wifiBlob = ByteArray(102)
+    private var wifiChunks = 0
+    /** Red WiFi guardada (SSID, clave) o null. */
+    var savedWifi: Pair<String, String>? = null
+        private set
+    var testTemperature: Float? = null
+        private set
+    private var testTemperatureEndsAt = 0L
     private val buffer = ArrayDeque<Pair<Long, SensorReadings>>()
     private var disconnectedAt: Long? = null
     private var lastBufferedAt = 0L
@@ -100,6 +108,12 @@ class SimulatedDevice(
 
         if (identifying && now >= identifyEndsAt) identifying = false
 
+        if (testTemperature != null && now >= testTemperatureEndsAt) {
+            testTemperature = null
+            if (mode == OperationMode.TEST) actuators = ActuatorState.ALL_OFF
+            changed = true
+        }
+
         val lostAt = disconnectedAt
         if (lostAt != null && mode != OperationMode.AUTO && now - lostAt >= FAIL_SAFE_DELAY_MILLIS) {
             // Plan de contingencia: sin enlace, el dispositivo vuelve a operar solo.
@@ -127,6 +141,7 @@ class SimulatedDevice(
         when (command) {
             is AppCommand.SetMode -> {
                 mode = command.mode
+                testTemperature = null
                 testEndsAt.clear()
                 failSafeActive = false
                 when (command.mode) {
@@ -183,6 +198,53 @@ class SimulatedDevice(
 
             is AppCommand.Ping -> session.seal(DeviceMessage.Pong(command.sequence))?.let(out::add)
 
+            is AppCommand.WifiChunk -> {
+                if (command.index * 6 + 6 <= wifiBlob.size) {
+                    command.data.copyInto(wifiBlob, command.index * 6)
+                    wifiChunks = wifiChunks or (1 shl command.index)
+                    ack(type, AckResult.OK, counter)?.let(out::add)
+                } else {
+                    ack(type, AckResult.BAD_VALUE, counter)?.let(out::add)
+                }
+            }
+
+            is AppCommand.WifiApply -> {
+                val total = command.totalLength
+                val ok = if (total == 0) {
+                    savedWifi = null
+                    true
+                } else {
+                    val needed = (total + 5) / 6
+                    val mask = (1 shl needed) - 1
+                    val ssidLength = wifiBlob[0].toInt() and 0xFF
+                    val passLength = if (1 + ssidLength < total) wifiBlob[1 + ssidLength].toInt() and 0xFF else -1
+                    val valid = (wifiChunks and mask) == mask && ssidLength in 1..32 && passLength in 0..63 &&
+                            2 + ssidLength + passLength == total
+                    if (valid) {
+                        savedWifi = String(wifiBlob, 1, ssidLength, Charsets.UTF_8) to
+                                String(wifiBlob, 2 + ssidLength, passLength, Charsets.UTF_8)
+                    }
+                    valid
+                }
+                wifiBlob.fill(0)
+                wifiChunks = 0
+                ack(type, if (ok) AckResult.OK else AckResult.BAD_VALUE, counter)?.let(out::add)
+                if (ok) stateFrame()?.let(out::add)
+            }
+
+            is AppCommand.TestTemperature -> {
+                if (mode != OperationMode.TEST) {
+                    ack(type, AckResult.NOT_ALLOWED_IN_MODE, counter)?.let(out::add)
+                } else {
+                    testTemperature = command.celsius
+                    testTemperatureEndsAt = clock() + command.seconds * 1000L
+                    actuators = AutomationRules.evaluate(readings.copy(temperature = command.celsius), config)
+                        ?: actuators
+                    ack(type, AckResult.OK, counter)?.let(out::add)
+                    stateFrame()?.let(out::add)
+                }
+            }
+
             is AppCommand.Identify -> {
                 identifying = true
                 identifyEndsAt = clock() + command.seconds * 1000L
@@ -216,7 +278,9 @@ class SimulatedDevice(
             flags = DeviceFlags(
                 sensorFault = !readings.hasAnyValue,
                 bufferedDataAvailable = buffer.isNotEmpty(),
-                failSafeActive = failSafeActive
+                failSafeActive = failSafeActive,
+                wifiConfigured = savedWifi != null,
+                testTemperatureActive = testTemperature != null
             )
         )
     )

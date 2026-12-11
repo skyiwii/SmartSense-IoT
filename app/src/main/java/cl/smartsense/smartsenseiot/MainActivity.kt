@@ -8,10 +8,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.smartsense.smartsenseiot.app.SmartSenseNavHost
-import cl.smartsense.smartsenseiot.core.designsystem.theme.AppColors
 import cl.smartsense.smartsenseiot.core.designsystem.theme.SmartSenseTheme
+import cl.smartsense.smartsenseiot.data.local.SettingsStore
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -19,12 +22,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            SmartSenseTheme {
-                // Respeta barras del sistema y recortes de pantalla en Android 15+ (edge-to-edge obligatorio).
+            val settings by SettingsStore.settings.collectAsStateWithLifecycle()
+            SmartSenseTheme(preference = settings.theme) {
+                // Respeta barras del sistema y recortes de pantalla (edge-to-edge obligatorio en Android 15+).
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(AppColors.Background)
+                        .background(MaterialTheme.colorScheme.background)
                         .safeDrawingPadding()
                 ) {
                     SmartSenseNavHost()

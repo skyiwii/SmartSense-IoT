@@ -1,818 +1,404 @@
 package cl.smartsense.smartsenseiot.feature.dashboard
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.BluetoothSearching
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lightbulb
-import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WaterDrop
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import cl.smartsense.smartsenseiot.core.designsystem.theme.AppColors
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Lock
+import cl.smartsense.smartsenseiot.core.designsystem.components.IconBadge
+import cl.smartsense.smartsenseiot.core.designsystem.components.InfoBanner
+import cl.smartsense.smartsenseiot.core.designsystem.components.MetricTile
+import cl.smartsense.smartsenseiot.core.designsystem.components.ScreenScaffold
+import cl.smartsense.smartsenseiot.core.designsystem.components.SectionCard
+import cl.smartsense.smartsenseiot.core.designsystem.components.StatusPill
+import cl.smartsense.smartsenseiot.core.designsystem.theme.AppColors
 import cl.smartsense.smartsenseiot.domain.model.ConnectionStatus
 import cl.smartsense.smartsenseiot.domain.model.OperationMode
-import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.filled.Menu
+import cl.smartsense.smartsenseiot.domain.model.SensorReadings
+import cl.smartsense.smartsenseiot.domain.model.formatTemperature
 
-
-import androidx.compose.material.icons.automirrored.filled.ShowChart
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-private val CardShape = RoundedCornerShape(16.dp)
-
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
-    onLogoutClick: () -> Unit,
-    onMenuClick: () -> Unit = {},
+    userName: String?,
+    onMenuClick: () -> Unit,
+    iotViewModel: IoTViewModel,
     onManualClick: () -> Unit,
-    onTestClick: () -> Unit = {},
-    onSettingsClick: () -> Unit = {},
-    onConnectionsClick: () -> Unit = {},
-    onHistoryClick: () -> Unit = {},
-    iotViewModel: IoTViewModel = viewModel()
+    onTestClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+    onConnectionsClick: () -> Unit,
+    onHistoryClick: () -> Unit,
+    onAboutClick: () -> Unit
 ) {
     val deviceState by iotViewModel.deviceState.collectAsStateWithLifecycle()
+    val configuration by iotViewModel.configuration.collectAsStateWithLifecycle()
+    val settings by iotViewModel.settings.collectAsStateWithLifecycle()
+    val pairingConfigured by iotViewModel.pairingConfigured.collectAsStateWithLifecycle()
+    val cloud by iotViewModel.cloudSnapshot.collectAsStateWithLifecycle()
     val syncStatus by iotViewModel.syncStatus.collectAsStateWithLifecycle()
+    val status = AppColors.status
+    val unit = settings.temperatureUnit
 
-    val isDeviceConnected =
-        deviceState.connectionStatus == ConnectionStatus.CONNECTED
-
-    val lastUpdateText = deviceState.sensors.timestamp?.let { timestamp ->
-        SimpleDateFormat(
-            "dd/MM/yyyy HH:mm:ss",
-            Locale.getDefault()
-        ).format(Date(timestamp))
-    } ?: "Sin mediciones recibidas"
-
-    val selectedMode = when (deviceState.operationMode) {
-        OperationMode.AUTO -> "AUTO"
-        OperationMode.MANUAL -> "MANUAL"
-        OperationMode.TEST -> "PRUEBA"
+    val connected = deviceState.isConnected
+    // Cerca del dispositivo: lectura en vivo por Bluetooth. Lejos: último dato en la nube.
+    val readings: SensorReadings = if (connected) deviceState.sensors else cloud?.readings ?: SensorReadings()
+    val level = environmentLevel(readings, configuration)
+    val deviceName = settings.deviceAlias.ifBlank {
+        if (deviceState.deviceName != "Sin dispositivo") deviceState.deviceName else "Mi SmartSense"
     }
 
+    NotificationPermissionRequest(enabled = settings.criticalAlerts && pairingConfigured)
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppColors.Background)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ScreenScaffold(
+        title = if (userName.isNullOrBlank()) "Bienvenido" else "Bienvenido, $userName",
+        subtitle = "Así está tu espacio ahora",
+        onMenu = onMenuClick,
+        actions = {
+            IconButton(onClick = onAboutClick) {
+                Icon(Icons.Filled.Info, contentDescription = "Acerca de la app")
+            }
+        }
     ) {
+        if (!pairingConfigured) {
+            SetupCard(onConnectionsClick)
+            ReadOnlyNotice()
+        } else {
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onMenuClick) {
-                Icon(
-                    imageVector = Icons.Default.Menu,
-                    contentDescription = "Abrir menú",
-                    tint = AppColors.TextSecondary
-                )
-            }
-
-            Text(
-                text = "Smart",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = AppColors.TextPrimary
-            )
-
-            Text(
-                text = "Sense",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = AppColors.Primary
-            )
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            IconButton(onClick = onHistoryClick) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ShowChart,
-                    contentDescription = "Historial de datos",
-                    tint = AppColors.TextSecondary
-                )
-            }
-
-            IconButton(onClick = onConnectionsClick) {
-                Icon(
-                    imageVector = Icons.Default.Bluetooth,
-                    contentDescription = "Conexiones Bluetooth",
-                    tint = AppColors.TextSecondary
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(2.dp))
-
-        Text(
-            text = "Panel de monitoreo",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = AppColors.TextPrimary
-        )
-
+        // --------------------------------------------------------------- Resumen principal
+        val levelColor = level.color()
         Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onConnectionsClick),
-            shape = CardShape,
-            colors = CardDefaults.cardColors(
-                containerColor = AppColors.Surface
-            )
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent)
         ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                levelColor.copy(alpha = 0.22f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                            )
+                        )
+                    )
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(
-                    modifier = Modifier.size(58.dp),
-                    shape = RoundedCornerShape(15.dp),
-                    color = AppColors.Primary.copy(alpha = 0.10f)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Bluetooth,
-                            contentDescription = "Dispositivo IoT",
-                            tint = AppColors.Primary,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 14.dp)
-                ) {
-                    Text(
-                        text = if (deviceState.connectionStatus == ConnectionStatus.DISCONNECTED &&
-                            deviceState.deviceName == "Sin dispositivo"
-                        ) "Dispositivo IoT" else deviceState.deviceName,
-                        maxLines = 1,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = AppColors.TextPrimary
-                    )
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val statusColor = when (deviceState.connectionStatus) {
-                            ConnectionStatus.CONNECTED -> AppColors.Success
-                            ConnectionStatus.DISCONNECTED -> AppColors.Error
-                            else -> AppColors.Primary
-                        }
-
-                        val statusText = connectionStatusLabel(deviceState.connectionStatus)
-
-                        StatusDot(color = statusColor)
-
-                        Text(
-                            text = statusText,
-                            color = statusColor,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    Text(
-                        text = "Última actualización: $lastUpdateText",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AppColors.TextSecondary
-                    )
-                }
-
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = null,
-                    tint = AppColors.TextPrimary
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val hasSensorData = isDeviceConnected && (
-                    deviceState.sensors.temperature != null ||
-                            deviceState.sensors.humidity != null ||
-                            deviceState.sensors.luminosity != null
-                    )
-            val sensorStatusColor = if (hasSensorData) {
-                AppColors.Success
-            } else {
-                AppColors.Error
-            }
-
-            val sensorStatusText = if (hasSensorData) {
-                "Datos disponibles"
-            } else {
-                "Sin datos en tiempo real"
-            }
-
-            Text(
-                text = "Sensores Ambientales",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = AppColors.TextPrimary,
-                modifier = Modifier.weight(1f)
-            )
-
-            StatusDot(color = sensorStatusColor)
-
-            Text(
-                text = sensorStatusText,
-                style = MaterialTheme.typography.labelSmall,
-                color = sensorStatusColor,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SensorCard(
-                title = "Temperatura",
-                value = formatValue(deviceState.sensors.temperature.takeIf { isDeviceConnected }, "°C"),
-                hasData = isDeviceConnected && deviceState.sensors.temperature != null,
-                icon = {
-                    Icon(
-                        Icons.Default.Thermostat,
-                        contentDescription = null,
-                        tint = AppColors.Primary,
-                        modifier = Modifier.size(30.dp)
-                    )
-                },
-                modifier = Modifier.weight(1f)
-            )
-            SensorCard(
-                title = "Humedad",
-                value = formatValue(deviceState.sensors.humidity.takeIf { isDeviceConnected }, "%"),
-                hasData = isDeviceConnected && deviceState.sensors.humidity != null,
-                icon = {
-                    Icon(
-                        Icons.Default.WaterDrop,
-                        contentDescription = null,
-                        tint = AppColors.Primary,
-                        modifier = Modifier.size(30.dp)
-                    )
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = CardShape,
-            colors = CardDefaults.cardColors(
-                containerColor = AppColors.Surface
-            )
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.LightMode,
-                        contentDescription = "Luminosidad",
-                        tint = AppColors.Primary,
-                        modifier = Modifier.size(34.dp)
-                    )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 12.dp)
-                    ) {
-                        Text(
-                            text = "Luminosidad Relativa",
-                            color = AppColors.TextPrimary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = formatValue(deviceState.sensors.luminosity.takeIf { isDeviceConnected }, "%"),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = AppColors.TextPrimary
-                        )
-                    }
-                    SmallStatus(
-                        if (isDeviceConnected && deviceState.sensors.luminosity != null) {
-                            "Dato recibido"
-                        } else {
-                            "Sin datos"
-                        }
-                    )
+                    Text(deviceName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    StatusPill(level.label, levelColor)
                 }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                val luminosityFraction = ((deviceState.sensors.luminosity ?: 0f) / 100f)
-                    .coerceIn(0f, 1f)
-                    .takeIf { isDeviceConnected } ?: 0f
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .background(
-                            AppColors.TextSecondary.copy(alpha = 0.35f),
-                            RoundedCornerShape(8.dp)
-                        )
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(luminosityFraction)
-                            .height(8.dp)
-                            .background(AppColors.Primary, RoundedCornerShape(8.dp))
-                    )
-                }
+                Text(
+                    formatTemperature(readings.temperature, unit),
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(level.description, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(4.dp))
+                SourceLine(
+                    connected = connected,
+                    connectionStatus = deviceState.connectionStatus,
+                    cloudTimestamp = cloud?.readings?.timestamp,
+                    cloudOrigin = cloud?.origin
+                )
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Modo de funcionamiento",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = AppColors.TextPrimary,
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MetricTile(
+                label = "Temperatura",
+                value = formatTemperature(readings.temperature, unit),
+                icon = Icons.Filled.Thermostat,
+                color = status.temperature,
                 modifier = Modifier.weight(1f)
             )
-
-            IconButton(
-                onClick = onSettingsClick,
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Settings,
-                    contentDescription = "Configuración",
-                    tint = AppColors.TextSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = CardShape,
-            colors = CardDefaults.cardColors(
-                containerColor = AppColors.Surface
-            )
-        ) {
-            Row(
-                modifier = Modifier.padding(5.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                listOf("AUTO", "MANUAL", "PRUEBA").forEach { mode ->
-                    val isSelected = selectedMode == mode
-
-                    Button(
-                        enabled = isDeviceConnected,
-                        onClick = {
-                            when (mode) {
-                                "AUTO" -> iotViewModel.setOperationMode(OperationMode.AUTO)
-                                "MANUAL" -> {
-                                    iotViewModel.setOperationMode(OperationMode.MANUAL)
-                                    onManualClick()
-                                }
-                                else -> {
-                                    iotViewModel.setOperationMode(OperationMode.TEST)
-                                    onTestClick()
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            horizontal = 4.dp
-                        ),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isSelected) {
-                                AppColors.Primary
-                            } else {
-                                AppColors.Background
-                            },
-                            contentColor = if (isSelected) {
-                                AppColors.Background
-                            } else {
-                                AppColors.TextPrimary
-                            }
-                        )
-                    ) {
-                        Text(
-                            text = mode,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = CardShape,
-            colors = CardDefaults.cardColors(
-                containerColor = AppColors.Surface
-            )
-        ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StatusDot(
-                    color = AppColors.Primary,
-                    size = 18.dp
-                )
-
-                Column(
-                    modifier = Modifier.padding(start = 12.dp)
-                ) {
-                    Text(
-                        text = when (selectedMode) {
-                            "AUTO" -> "Modo activo: Automático"
-                            "MANUAL" -> "Modo activo: Manual"
-                            else -> "Modo activo: Prueba"
-                        },
-                        color = AppColors.Primary,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Text(
-                        text = if (!isDeviceConnected) {
-                            "Conecta un dispositivo para habilitar los modos de funcionamiento."
-                        } else {
-                            when (selectedMode) {
-                                "AUTO" -> "El dispositivo aplica las reglas por sí mismo, incluso sin conexión."
-                                "MANUAL" -> "Control manual del dispositivo conectado."
-                                else -> "Pruebas individuales de cada actuador."
-                            }
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AppColors.TextPrimary
-                    )
-                }
-            }
-        }
-
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Estado de Actuadores",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = AppColors.TextPrimary,
+            MetricTile(
+                label = "Humedad",
+                value = formatPercent(readings.humidity),
+                icon = Icons.Filled.WaterDrop,
+                color = status.humidity,
                 modifier = Modifier.weight(1f)
             )
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = AppColors.SurfaceElevated
-            ) {
-                Text(
-                    text = if (isDeviceConnected) {
-                        "3 dispositivos"
-                    } else {
-                        "No disponible"
-                    },
-                    modifier = Modifier.padding(
-                        horizontal = 9.dp,
-                        vertical = 5.dp
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isDeviceConnected) {
-                        AppColors.Success
-                    } else {
-                        AppColors.Error
-                    }
-                )
-            }
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = CardShape,
-            colors = CardDefaults.cardColors(
-                containerColor = AppColors.Surface
-            )
-        ) {
-            Column {
-                ActuatorRow(
-                    title = "LED verde",
-                    subtitle = "Indicador de estado normal",
-                    color = Color.Green,
-                    isConnected = isDeviceConnected,
-                    isOn = deviceState.actuators.greenLedOn
-                )
-                ActuatorRow(
-                    title = "LED rojo",
-                    subtitle = "Indicador de estado de alerta",
-                    color = Color.Red,
-                    isConnected = isDeviceConnected,
-                    isOn = deviceState.actuators.redLedOn
-                )
-                ActuatorRow(
-                    title = "Buzzer",
-                    subtitle = "Alarma sonora",
-                    color = AppColors.TextSecondary,
-                    isConnected = isDeviceConnected,
-                    isBuzzer = true,
-                    isOn = deviceState.actuators.buzzerOn
-                )
-            }
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = CardShape,
-            colors = CardDefaults.cardColors(
-                containerColor = AppColors.Surface
-            )
-        ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.NotificationsActive,
-                    contentDescription = null,
-                    tint = AppColors.TextSecondary,
-                    modifier = Modifier.size(30.dp)
-                )
-                Column(modifier = Modifier.padding(start = 12.dp)) {
-                    Text(
-                        text = "Última lectura recibida",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = AppColors.TextSecondary
-                    )
-                    Text(
-                        text = lastUpdateText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AppColors.TextSecondary
-                    )
-                }
-            }
-        }
-
-        SecurityAndSyncCard(
-            isConnected = isDeviceConnected,
-            pendingCount = syncStatus.pendingCount,
-            online = syncStatus.online,
-            lastSyncAt = syncStatus.lastSyncAt,
-            bufferedOnDevice = deviceState.flags.bufferedDataAvailable
-        )
-
-        Button(
-            onClick = onLogoutClick,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AppColors.SurfaceElevated,
-                contentColor = AppColors.TextPrimary
-            )
-        ) {
-            Text("Cerrar sesión")
-        }
-    }
-}
-
-
-@Composable
-private fun SensorCard(
-    title: String,
-    value: String,
-    hasData: Boolean,
-    icon: @Composable () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier,
-        shape = CardShape,
-        colors = CardDefaults.cardColors(
-            containerColor = AppColors.Surface
-        )
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                icon()
-
-                Text(
-                    text = title,
-                    modifier = Modifier.padding(start = 8.dp),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AppColors.TextPrimary
-                )
-            }
-
-            Text(
-                text = value,
-                modifier = Modifier.padding(top = 4.dp),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = AppColors.TextPrimary
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-            SmallStatus(
-                if (hasData) "Dato recibido" else "Sin datos"
+            MetricTile(
+                label = "Luz",
+                value = formatPercent(readings.luminosity),
+                icon = Icons.Filled.WbSunny,
+                color = status.light,
+                modifier = Modifier.weight(1f)
             )
         }
-    }
-}
 
-@Composable
-private fun ActuatorRow(
-    title: String,
-    subtitle: String,
-    color: Color,
-    isConnected: Boolean,
-    isBuzzer: Boolean = false,
-    isOn: Boolean = false
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (isBuzzer) {
-            Icon(
-                imageVector = Icons.Default.NotificationsActive,
-                contentDescription = null,
-                tint = AppColors.TextSecondary,
-                modifier = Modifier.size(34.dp)
+        if (connected && deviceState.flags.testTemperatureActive) {
+            InfoBanner(
+                "Diagnóstico activo: la temperatura que ves es un valor de prueba y no se guarda.",
+                Icons.Filled.Science, status.info, status.infoContainer
+            )
+        }
+        if (connected && deviceState.flags.sensorFault) {
+            InfoBanner(
+                "El dispositivo no logra leer un sensor. Revisa los cables del sensor DHT21 y del LDR.",
+                Icons.Filled.Info, status.critical, status.criticalContainer
+            )
+        }
+
+        // --------------------------------------------------------------- Conexión
+        if (!connected) {
+            SectionCard(
+                title = connectionStatusLabel(deviceState.connectionStatus),
+                icon = if (deviceState.connectionStatus.isBusy) Icons.Filled.BluetoothSearching else Icons.Filled.Bluetooth,
+                subtitle = if (deviceState.connectionStatus.isBusy) {
+                    "La app reintenta sola mientras esté abierta."
+                } else {
+                    "Acércate al dispositivo y toca para conectarte."
+                },
+                onClick = onConnectionsClick
             )
         } else {
-            Icon(
-                imageVector = Icons.Default.Lightbulb,
-                contentDescription = title,
-                tint = color,
-                modifier = Modifier.size(34.dp)
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 10.dp)
-        ) {
-            Text(
-                text = title,
-                fontWeight = FontWeight.Bold,
-                color = AppColors.Primary
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = AppColors.TextSecondary
-            )
-        }
-
-        SmallStatus(
-            when {
-                !isConnected -> "No disponible"
-                isOn -> "Encendido"
-                else -> "Apagado"
+            SectionCard(title = "Modo de funcionamiento", icon = Icons.Filled.Tune) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val modes = OperationMode.entries
+                    modes.forEachIndexed { index, mode ->
+                        SegmentedButton(
+                            selected = deviceState.operationMode == mode,
+                            onClick = { iotViewModel.setOperationMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size)
+                        ) { Text(modeLabel(mode)) }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActuatorChip("LED verde", deviceState.actuators.greenLedOn, status.good)
+                    ActuatorChip("LED rojo", deviceState.actuators.redLedOn, status.critical)
+                    ActuatorChip("Buzzer", deviceState.actuators.buzzerOn, status.warning)
+                }
             }
+        }
+
+        // --------------------------------------------------------------- Nube
+        CloudCard(
+            connected = connected,
+            wifiConfigured = deviceState.flags.wifiConfigured,
+            cloudSyncOk = deviceState.flags.cloudSyncOk,
+            cloudError = deviceState.flags.cloudError,
+            pending = syncStatus.pendingCount,
+            online = syncStatus.online,
+            onConnectionsClick = onConnectionsClick
         )
+
+        // --------------------------------------------------------------- Accesos rápidos
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            QuickAction("Historial", Icons.Filled.History, Modifier.weight(1f), onHistoryClick)
+            QuickAction("Manual", Icons.Filled.Lightbulb, Modifier.weight(1f), onManualClick)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            QuickAction("Pruebas", Icons.Filled.Science, Modifier.weight(1f), onTestClick)
+            QuickAction("Ajustes", Icons.Filled.Settings, Modifier.weight(1f), onSettingsClick)
+        }
+
+        ReadOnlyNotice()
+        }
     }
 }
 
 @Composable
-private fun SmallStatus(text: String) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = AppColors.SurfaceElevated
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = AppColors.TextPrimary
-        )
-    }
-}
-
-@Composable
-private fun StatusDot(
-    color: Color,
-    size: androidx.compose.ui.unit.Dp = 9.dp
+private fun SourceLine(
+    connected: Boolean,
+    connectionStatus: ConnectionStatus,
+    cloudTimestamp: Long?,
+    cloudOrigin: String?
 ) {
-    Box(
-        modifier = Modifier
-            .padding(end = 5.dp)
-            .size(size)
-            .background(color, RoundedCornerShape(50))
+    val text = when {
+        connected -> "En vivo por Bluetooth"
+        cloudTimestamp != null -> {
+            val by = if (cloudOrigin == "dispositivo") "enviada por el dispositivo (WiFi)" else "guardada por la app"
+            "Última lectura en la nube ${relativeTime(cloudTimestamp)}, $by"
+        }
+        connectionStatus.isBusy -> connectionStatusLabel(connectionStatus)
+        else -> "Sin datos recientes. Conéctate por Bluetooth o configura el WiFi del dispositivo."
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            if (connected) Icons.Filled.Bluetooth else Icons.Filled.Cloud,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(end = 6.dp)
+        )
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ActuatorChip(label: String, on: Boolean, color: Color) {
+    StatusPill(
+        text = if (on) "$label: encendido" else "$label: apagado",
+        color = if (on) color else MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 
-
-internal fun connectionStatusLabel(status: ConnectionStatus) = when (status) {
-    ConnectionStatus.CONNECTED -> "Conectado (cifrado)"
-    ConnectionStatus.CONNECTING -> "Conectando..."
-    ConnectionStatus.AUTHENTICATING -> "Autenticando..."
-    ConnectionStatus.RECONNECTING -> "Reconectando..."
-    ConnectionStatus.DISCONNECTED -> "Desconectado"
+@Composable
+private fun CloudCard(
+    connected: Boolean,
+    wifiConfigured: Boolean,
+    cloudSyncOk: Boolean,
+    cloudError: Boolean,
+    pending: Int,
+    online: Boolean,
+    onConnectionsClick: () -> Unit
+) {
+    val status = AppColors.status
+    val (icon, title, detail, color) = when {
+        !connected -> Quad(
+            Icons.Filled.Cloud, "Respaldo en la nube",
+            "Si el dispositivo tiene WiFi, sigue enviando datos aunque tu teléfono esté lejos.",
+            MaterialTheme.colorScheme.primary
+        )
+        !wifiConfigured -> Quad(
+            Icons.Filled.Wifi, "WiFi del dispositivo sin configurar",
+            "Toca para darle tu red WiFi y que envíe datos solo, sin el teléfono.",
+            status.warning
+        )
+        cloudError -> Quad(
+            Icons.Filled.CloudOff, "El dispositivo está reintentando subir datos",
+            "Revisa que la red WiFi tenga internet. Mientras tanto, la app sube los datos por ti.",
+            status.warning
+        )
+        cloudSyncOk -> Quad(
+            Icons.Filled.CloudSync, "Dispositivo enviando datos por WiFi",
+            "Tus mediciones llegan a la nube aunque cierres la app.",
+            status.good
+        )
+        else -> Quad(
+            Icons.Filled.Wifi, "WiFi configurado",
+            "El dispositivo subirá datos cuando no esté conectado por Bluetooth.",
+            MaterialTheme.colorScheme.primary
+        )
+    }
+    SectionCard(onClick = onConnectionsClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(icon = icon, tint = color, size = 40.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (pending > 0) {
+                    Text(
+                        if (online) "$pending mediciones esperando subir desde el teléfono"
+                        else "$pending mediciones guardadas en el teléfono (sin internet)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = status.warning
+                    )
+                }
+            }
+        }
+    }
 }
 
-private fun formatValue(value: Float?, unit: String): String =
-    if (value == null) "-- $unit" else String.format(Locale.getDefault(), "%.1f %s", value, unit)
+private data class Quad(val icon: ImageVector, val title: String, val detail: String, val color: Color)
 
 @Composable
-private fun SecurityAndSyncCard(
-    isConnected: Boolean,
-    pendingCount: Int,
-    online: Boolean,
-    lastSyncAt: Long?,
-    bufferedOnDevice: Boolean
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = CardShape,
-        colors = CardDefaults.cardColors(containerColor = AppColors.Surface)
+private fun QuickAction(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    SectionCard(modifier = modifier, onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(icon = icon, tint = MaterialTheme.colorScheme.secondary, size = 36.dp)
+            Spacer(Modifier.width(10.dp))
+            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun SetupCard(onConnectionsClick: () -> Unit) {
+    SectionCard(
+        title = "Configura tu dispositivo",
+        icon = Icons.Filled.Bluetooth,
+        subtitle = "Te tomará menos de 3 minutos",
+        onClick = onConnectionsClick
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = null,
-                    tint = if (isConnected) AppColors.Success else AppColors.TextSecondary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = if (isConnected) {
-                        "Enlace autenticado · AES-128 + HMAC-SHA256"
-                    } else {
-                        "Sin enlace seguro activo"
-                    },
-                    modifier = Modifier.padding(start = 10.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = AppColors.TextPrimary
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = if (online) Icons.Default.CloudDone else Icons.Default.CloudOff,
-                    contentDescription = null,
-                    tint = if (online) AppColors.Primary else AppColors.Error,
-                    modifier = Modifier.size(22.dp)
-                )
-                val lastSync = lastSyncAt?.let {
-                    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it))
-                }
-                Text(
-                    text = buildString {
-                        append(if (online) "Nube disponible" else "Sin internet")
-                        append(" · Pendientes: $pendingCount")
-                        if (lastSync != null) append(" · Última sinc.: $lastSync")
-                        if (bufferedOnDevice) append(" · Datos en el dispositivo")
-                    },
-                    modifier = Modifier.padding(start = 10.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AppColors.TextSecondary
-                )
-            }
+        Text(
+            "1. Enchufa tu SmartSense.\n" +
+                "2. Ingresa el código impreso en la caja.\n" +
+                "3. Conéctate por Bluetooth.\n" +
+                "4. (Opcional) Dale tu red WiFi para que envíe datos solo.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Text("Toca aquí para comenzar", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/** Aviso permanente: la app es de lectura de los datos que mide el dispositivo. */
+@Composable
+fun ReadOnlyNotice() {
+    InfoBanner(
+        text = cl.smartsense.smartsenseiot.domain.legal.LegalTexts.DATA_READING_NOTICE,
+        icon = Icons.Filled.Info,
+        color = MaterialTheme.colorScheme.primary,
+        container = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    )
+}
+
+/** Android 13+: pide permiso de notificaciones una vez (para las alertas críticas). */
+@Composable
+private fun NotificationPermissionRequest(enabled: Boolean) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val context = LocalContext.current
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(enabled) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (enabled && !granted && !asked) {
+            asked = true
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }

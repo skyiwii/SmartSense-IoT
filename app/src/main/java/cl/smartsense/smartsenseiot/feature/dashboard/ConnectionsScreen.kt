@@ -1,85 +1,86 @@
 package cl.smartsense.smartsenseiot.feature.dashboard
 
-import android.os.Build
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sensors
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cl.smartsense.smartsenseiot.core.designsystem.components.HelperText
+import cl.smartsense.smartsenseiot.core.designsystem.components.IconBadge
+import cl.smartsense.smartsenseiot.core.designsystem.components.InfoBanner
+import cl.smartsense.smartsenseiot.core.designsystem.components.KeyValueRow
+import cl.smartsense.smartsenseiot.core.designsystem.components.PrimaryButton
+import cl.smartsense.smartsenseiot.core.designsystem.components.ScreenScaffold
+import cl.smartsense.smartsenseiot.core.designsystem.components.SectionCard
+import cl.smartsense.smartsenseiot.core.designsystem.components.StatusPill
+import cl.smartsense.smartsenseiot.core.designsystem.theme.AppColors
 import cl.smartsense.smartsenseiot.core.permissions.BluetoothRole
 import cl.smartsense.smartsenseiot.core.permissions.rememberBluetoothAccess
-import cl.smartsense.smartsenseiot.data.bluetooth.BleDiscoveredDevice
 import cl.smartsense.smartsenseiot.domain.model.ConnectionStatus
-import cl.smartsense.smartsenseiot.domain.model.LinkStatistics
 import cl.smartsense.smartsenseiot.domain.repository.DeviceClaimResult
 import java.util.Locale
 
-private val ConnectionsBackground = Color(0xFF0B1220)
-private val ConnectionsCard = Color(0xFF151F30)
-private val ConnectionsAccent = Color(0xFF28D7C0)
-private val ConnectionsMuted = Color(0xFF9BA9BC)
-
+/**
+ * "Mi dispositivo": código de la caja, conexión Bluetooth, verificación de identidad
+ * y configuración del WiFi del dispositivo.
+ */
 @Composable
 fun ConnectionsScreen(
     onBackClick: () -> Unit,
-    onOpenSecuritySettings: () -> Unit,
     iotViewModel: IoTViewModel
 ) {
     val deviceState by iotViewModel.deviceState.collectAsStateWithLifecycle()
-    val discoveredDevices by iotViewModel.discoveredDevices.collectAsStateWithLifecycle()
+    val discovered by iotViewModel.discoveredDevices.collectAsStateWithLifecycle()
     val bleStatus by iotViewModel.bleStatus.collectAsStateWithLifecycle()
-    val isScanning by iotViewModel.scanning.collectAsStateWithLifecycle()
+    val scanning by iotViewModel.scanning.collectAsStateWithLifecycle()
     val pairingConfigured by iotViewModel.pairingConfigured.collectAsStateWithLifecycle()
     val lastDevice by iotViewModel.lastDevice.collectAsStateWithLifecycle()
     val expectedName by iotViewModel.expectedDeviceName.collectAsStateWithLifecycle()
     val ownership by iotViewModel.ownership.collectAsStateWithLifecycle()
-    // "Tu dispositivo" primero: es el que coincide con el código de la etiqueta.
-    val sortedDevices = discoveredDevices.sortedByDescending { it.name == expectedName }
+    val status = AppColors.status
 
-    val currentStatus = deviceState.connectionStatus
-    var selectedDevice by remember { mutableStateOf<BleDiscoveredDevice?>(null) }
     var permissionMessage by remember { mutableStateOf<String?>(null) }
-
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val requestBluetooth = rememberBluetoothAccess(
         role = BluetoothRole.CENTRAL,
@@ -99,327 +100,281 @@ fun ConnectionsScreen(
         requestBluetooth()
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ConnectionsBackground)
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+    ScreenScaffold(
+        title = "Mi dispositivo",
+        subtitle = "Conexión segura por Bluetooth y WiFi",
+        onBack = onBackClick
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBackClick) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = Color.White)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "Conexiones",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    "Busca y administra dispositivos IoT",
-                    color = ConnectionsMuted,
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            Icon(Icons.Filled.Bluetooth, contentDescription = null, tint = ConnectionsAccent, modifier = Modifier.size(28.dp))
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // Estado de la conexión
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = ConnectionsCard),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .background(ConnectionsAccent.copy(alpha = 0.14f), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.Devices, contentDescription = null, tint = ConnectionsAccent, modifier = Modifier.size(26.dp))
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Estado de conexión", color = Color.White, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = connectionStatusLabel(currentStatus),
-                        color = when (currentStatus) {
-                            ConnectionStatus.CONNECTED -> ConnectionsAccent
-                            ConnectionStatus.DISCONNECTED -> ConnectionsMuted
-                            else -> Color(0xFFFFC857)
-                        }
-                    )
-                    Text(text = bleStatus, color = ConnectionsMuted, style = MaterialTheme.typography.bodySmall)
-                    permissionMessage?.let {
-                        Text(text = it, color = Color(0xFFF87171), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-
-                when {
-                    currentStatus == ConnectionStatus.CONNECTED ->
-                        Icon(Icons.Filled.CheckCircle, contentDescription = "Conectado", tint = ConnectionsAccent)
-                    currentStatus.isBusy ->
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = ConnectionsAccent,
-                            strokeWidth = 2.dp
-                        )
-                }
-            }
-        }
-
-        // Seguridad del enlace
+        // ----------------------------------------------------------- Paso 1: código de la caja
         if (!pairingConfigured) {
-            Spacer(Modifier.height(12.dp))
-            Card(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSecuritySettings),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF351A20)),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Lock, contentDescription = null, tint = Color(0xFFF0A5A5))
-                    Text(
-                        text = "Configura el código de emparejamiento del dispositivo antes de conectar. Toca aquí.",
-                        modifier = Modifier.padding(start = 10.dp),
-                        color = Color(0xFFF0A5A5),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
+            PairingCodeCard(onSave = iotViewModel::savePairingCode)
+        } else {
+
+        // ----------------------------------------------------------- Estado del enlace
+        val connStatus = deviceState.connectionStatus
+        SectionCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(icon = Icons.Filled.Bluetooth, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(connectionStatusLabel(connStatus), style = MaterialTheme.typography.titleMedium)
+                    Text(bleStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                when {
+                    connStatus == ConnectionStatus.CONNECTED ->
+                        Icon(Icons.Filled.CheckCircle, contentDescription = "Conectado", tint = status.good)
+                    connStatus.isBusy ->
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                 }
             }
-        }
-
-        // Identidad del dispositivo (lógica de producto)
-        if (pairingConfigured && expectedName != null) {
-            Spacer(Modifier.height(12.dp))
-            DeviceIdentityCard(
-                expectedName = expectedName!!,
-                connected = currentStatus == ConnectionStatus.CONNECTED,
-                ownership = ownership,
-                onIdentify = iotViewModel::identifyDevice
-            )
-        }
-
-        // Métricas de estabilidad
-        if (currentStatus == ConnectionStatus.CONNECTED || deviceState.statistics.framesReceived > 0) {
-            Spacer(Modifier.height(12.dp))
-            StabilityCard(deviceState.statistics)
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Dispositivos encontrados",
-                color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedButton(
-                onClick = {
-                    if (isScanning) iotViewModel.stopBleScan()
-                    else withBluetooth { iotViewModel.startBleScan() }
-                },
-                enabled = !currentStatus.isBusy,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = ConnectionsAccent)
-            ) {
-                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (isScanning) "Detener" else "Buscar")
+            permissionMessage?.let {
+                InfoBanner(it, Icons.Filled.ErrorOutline, status.critical, status.criticalContainer)
+            }
+            if (expectedName != null) {
+                HelperText("Tu dispositivo se llama $expectedName (calculado con el código de tu caja).")
+            }
+            when {
+                connStatus == ConnectionStatus.CONNECTED || connStatus.isBusy ->
+                    OutlinedButton(onClick = iotViewModel::disconnectDevice, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (connStatus.isBusy) "Detener reintentos" else "Desconectar")
+                    }
+                lastDevice != null ->
+                    PrimaryButton(
+                        text = "Conectar con ${lastDevice?.second ?: "mi dispositivo"}",
+                        onClick = { withBluetooth(iotViewModel::reconnectLastDevice) },
+                        icon = Icons.Filled.Bluetooth
+                    )
             }
         }
 
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = when {
-                isScanning -> "Buscando dispositivos que anuncien el servicio SmartSense (máx. 12 s)..."
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.S ->
-                    "En Android 11 o anterior, la ubicación del teléfono debe estar activada para buscar."
-                else -> "Solo se muestran dispositivos con el servicio SmartSense."
-            },
-            color = ConnectionsMuted,
-            style = MaterialTheme.typography.bodySmall
-        )
-        Spacer(Modifier.height(10.dp))
+        // ----------------------------------------------------------- Identidad
+        if (deviceState.isConnected) {
+            SectionCard(title = "Identidad verificada", icon = Icons.Filled.Lock) {
+                Text(
+                    when (ownership) {
+                        DeviceClaimResult.OWNED_BY_ME -> "Autenticado con el código de tu caja y vinculado a tu cuenta."
+                        DeviceClaimResult.OWNED_BY_OTHER -> "Este dispositivo pertenece a otra cuenta."
+                        else -> "Autenticado con el código de tu caja. La vinculación con tu cuenta se confirma al tener internet."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                deviceState.deviceId?.let { KeyValueRow("ID del dispositivo", it.uppercase(Locale.ROOT)) }
+                OutlinedButton(onClick = iotViewModel::identifyDevice) {
+                    Text("Hacer parpadear y sonar (${IoTViewModel.IDENTIFY_SECONDS} s)")
+                }
+            }
 
-        if (discoveredDevices.isEmpty()) {
-            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = if (isScanning) "Esperando dispositivos..." else "No hay dispositivos encontrados. Pulsa Buscar.",
-                        color = ConnectionsMuted
-                    )
-                    val last = lastDevice
-                    if (last != null && currentStatus == ConnectionStatus.DISCONNECTED && pairingConfigured) {
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedButton(
-                            onClick = { withBluetooth { iotViewModel.reconnectLastDevice() } },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ConnectionsAccent)
-                        ) {
-                            Text("Reconectar con ${last.second}")
+            WifiSetupCard(
+                configured = deviceState.flags.wifiConfigured,
+                cloudOk = deviceState.flags.cloudSyncOk,
+                cloudError = deviceState.flags.cloudError,
+                iotViewModel = iotViewModel
+            )
+
+            LinkQualityCard(deviceState.statistics)
+        }
+
+        // ----------------------------------------------------------- Búsqueda
+        if (!deviceState.isConnected && !deviceState.connectionStatus.isBusy) {
+            SectionCard(
+                title = "Buscar dispositivos cercanos",
+                icon = Icons.Filled.Sensors,
+                trailing = {
+                    if (scanning) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        IconButton(onClick = { withBluetooth(iotViewModel::startBleScan) }) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Buscar")
                         }
                     }
                 }
-            }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-                items(items = sortedDevices, key = { it.address }) { device ->
-                    val isSelected = selectedDevice?.address == device.address
-                    val isMine = device.name == expectedName
-                    Card(
+            ) {
+                if (discovered.isEmpty()) {
+                    HelperText(
+                        if (scanning) "Buscando... mantén el teléfono cerca del dispositivo encendido."
+                        else "Toca el botón de búsqueda para encontrar tu SmartSense."
+                    )
+                }
+                discovered.sortedByDescending { it.name == expectedName }.forEach { device ->
+                    val mine = device.name == expectedName
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                if (currentStatus == ConnectionStatus.DISCONNECTED) selectedDevice = device
-                            },
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isSelected) Color(0xFF1B3542) else ConnectionsCard
-                        ),
-                        shape = RoundedCornerShape(16.dp)
+                            .clickable(role = Role.Button) {
+                                iotViewModel.stopBleScan()
+                                withBluetooth { iotViewModel.connectToDevice(device) }
+                            }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(15.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(Icons.Filled.Sensors, contentDescription = null, tint = ConnectionsAccent, modifier = Modifier.size(28.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(device.name, color = Color.White, fontWeight = FontWeight.SemiBold)
-                                if (isMine) {
-                                    Text(
-                                        "Tu dispositivo (coincide con tu código)",
-                                        color = ConnectionsAccent,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                                Text(
-                                    "Señal: ${device.rssi} dBm",
-                                    color = ConnectionsMuted,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            if (isSelected) {
-                                Icon(Icons.Filled.CheckCircle, contentDescription = "Seleccionado", tint = ConnectionsAccent)
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(device.name, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Señal ${signalLabel(device.rssi)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (mine) StatusPill("Tu dispositivo", status.good)
+                    }
+                    HorizontalDivider()
+                }
+            }
+        }
+        }
+    }
+}
+
+private fun signalLabel(rssi: Int): String = when {
+    rssi >= -60 -> "excelente"
+    rssi >= -75 -> "buena"
+    rssi >= -85 -> "débil"
+    else -> "muy débil"
+}
+
+@Composable
+private fun PairingCodeCard(onSave: (String, (String?) -> Unit) -> Unit) {
+    var code by rememberSaveable { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val status = AppColors.status
+
+    SectionCard(
+        title = "Ingresa el código de tu caja",
+        icon = Icons.Filled.Key,
+        subtitle = "Está impreso en la etiqueta dentro de la caja"
+    ) {
+        OutlinedTextField(
+            value = code,
+            onValueChange = { code = it.trim().take(64); error = null },
+            label = { Text("Código (ej.: SSIOT-XXXX-XXXX-XXXX)") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Characters,
+                keyboardType = KeyboardType.Ascii,
+                autoCorrectEnabled = false
+            ),
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth()
+        )
+        error?.let { InfoBanner(it, Icons.Filled.ErrorOutline, status.critical, status.criticalContainer) }
+        PrimaryButton(
+            text = "Guardar código",
+            loading = saving,
+            enabled = code.isNotBlank(),
+            onClick = {
+                saving = true
+                onSave(code) { result ->
+                    saving = false
+                    error = result
+                    if (result == null) code = ""
+                }
+            }
+        )
+        HelperText(
+            "El código es la llave de tu dispositivo: con él la app comprueba que se conecta al equipo " +
+                "correcto y cifra toda la comunicación. Se guarda cifrado en este teléfono y nunca se envía a internet."
+        )
+    }
+}
+
+@Composable
+private fun WifiSetupCard(
+    configured: Boolean,
+    cloudOk: Boolean,
+    cloudError: Boolean,
+    iotViewModel: IoTViewModel
+) {
+    var ssid by rememberSaveable { mutableStateOf("") }
+    // La contraseña no se guarda al rotar la pantalla ni se conserva después de enviarla.
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(!configured) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val busy by iotViewModel.wifiBusy.collectAsStateWithLifecycle()
+    val status = AppColors.status
+
+    SectionCard(
+        title = "WiFi del dispositivo",
+        icon = Icons.Filled.Wifi,
+        subtitle = "Para que envíe datos a la nube aunque tu teléfono no esté cerca",
+        trailing = {
+            when {
+                cloudOk -> StatusPill("En línea", status.good)
+                cloudError -> StatusPill("Reintentando", status.warning)
+                configured -> StatusPill("Configurado", MaterialTheme.colorScheme.primary)
+                else -> StatusPill("Sin configurar", MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    ) {
+        if (!editing) {
+            HelperText(
+                "El dispositivo alterna entre Bluetooth y WiFi: mientras estás conectado lo lees en vivo; " +
+                    "cuando te alejas, cada 5 minutos se conecta a tu red y sube sus mediciones."
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { editing = true }) { Text("Cambiar red") }
+                TextButton(onClick = iotViewModel::forgetDeviceWifi) { Text("Olvidar red") }
+            }
+        } else {
+            OutlinedTextField(
+                value = ssid,
+                onValueChange = { ssid = it.take(32); result = null },
+                label = { Text("Nombre de la red (2,4 GHz)") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it.take(63); result = null },
+                label = { Text("Contraseña de la red") },
+                singleLine = true,
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                trailingIcon = {
+                    IconButton(onClick = { showPassword = !showPassword }) {
+                        Icon(
+                            if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = if (showPassword) "Ocultar contraseña" else "Mostrar contraseña"
+                        )
+                    }
+                },
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            )
+            result?.let { InfoBanner(it, Icons.Filled.ErrorOutline, status.critical, status.criticalContainer) }
+            PrimaryButton(
+                text = "Enviar al dispositivo",
+                loading = busy,
+                enabled = ssid.isNotBlank(),
+                icon = Icons.Filled.Lock,
+                onClick = {
+                    iotViewModel.provisionWifi(ssid.trim(), password) { error ->
+                        result = error
+                        if (error == null) {
+                            password = ""
+                            editing = false
                         }
                     }
                 }
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        Button(
-            onClick = {
-                if (currentStatus == ConnectionStatus.DISCONNECTED) {
-                    selectedDevice?.let { device -> withBluetooth { iotViewModel.connectToDevice(device) } }
-                } else {
-                    iotViewModel.disconnectDevice()
-                    selectedDevice = null
-                }
-            },
-            enabled = currentStatus != ConnectionStatus.DISCONNECTED || (selectedDevice != null && pairingConfigured),
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = ConnectionsAccent,
-                contentColor = Color(0xFF06131B),
-                disabledContainerColor = Color(0xFF263342),
-                disabledContentColor = ConnectionsMuted
             )
-        ) {
-            Text(
-                text = when (currentStatus) {
-                    ConnectionStatus.DISCONNECTED -> "Conectar dispositivo"
-                    ConnectionStatus.CONNECTED -> "Desconectar dispositivo"
-                    else -> "Cancelar conexión"
-                },
-                fontWeight = FontWeight.Bold
+            HelperText(
+                "La red viaja cifrada por Bluetooth y queda guardada cifrada solo en el dispositivo. " +
+                    "El Arduino UNO R4 WiFi solo funciona con redes de 2,4 GHz."
             )
-        }
-    }
-}
-
-/**
- * Cómo sabe el usuario que su dispositivo es el correcto:
- * 1) El nombre "SmartSense-XXXX" se calcula del código de la etiqueta: la app sabe cuál buscar.
- * 2) La autenticación mutua demuestra que el dispositivo conoce ese código (no se puede imitar).
- * 3) "Identificar" lo hace parpadear y sonar: confirmación física.
- * 4) La nube lo vincula a una sola cuenta.
- */
-@Composable
-private fun DeviceIdentityCard(
-    expectedName: String,
-    connected: Boolean,
-    ownership: DeviceClaimResult?,
-    onIdentify: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = ConnectionsCard),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Tu dispositivo: $expectedName", color = Color.White, fontWeight = FontWeight.SemiBold)
-            Text(
-                text = when {
-                    !connected -> "Busca este nombre en la lista. Debe coincidir con la etiqueta del dispositivo."
-                    ownership == DeviceClaimResult.OWNED_BY_ME -> "Verificado: autenticado con tu código y vinculado a tu cuenta."
-                    ownership == DeviceClaimResult.OWNED_BY_OTHER -> "Este dispositivo pertenece a otra cuenta."
-                    else -> "Autenticado con tu código. Vinculación con la cuenta pendiente (sin internet)."
-                },
-                color = ConnectionsMuted,
-                style = MaterialTheme.typography.bodySmall
-            )
-            if (connected) {
-                OutlinedButton(
-                    onClick = onIdentify,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ConnectionsAccent)
-                ) {
-                    Text("Identificar (parpadea y suena)")
-                }
-            }
-        }
-    }
-}
-
-/** Evaluación de la estabilidad de la comunicación bidireccional. */
-@Composable
-private fun StabilityCard(stats: LinkStatistics) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = ConnectionsCard),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Estabilidad del enlace", color = Color.White, fontWeight = FontWeight.SemiBold)
-            MetricRow("Latencia (RTT)", stats.lastRoundTripMillis?.let { "$it ms (prom. ${stats.averageRoundTripMillis ?: it} ms)" } ?: "midiendo...")
-            MetricRow("Tramas recibidas / enviadas", "${stats.framesReceived} / ${stats.framesSent}")
-            MetricRow("Tramas rechazadas (integridad)", "${stats.framesRejected}")
-            MetricRow(
-                "Comandos confirmados",
-                stats.commandSuccessRate?.let {
-                    String.format(Locale.getDefault(), "%.0f %% (%d fallidos)", it, stats.commandsFailed)
-                } ?: "sin comandos aún"
-            )
-            MetricRow("Reconexiones automáticas", "${stats.reconnections}")
+            if (configured) TextButton(onClick = { editing = false }) { Text("Cancelar") }
         }
     }
 }
 
 @Composable
-private fun MetricRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth()) {
-        Text(label, color = ConnectionsMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-        Text(value, color = Color.White, style = MaterialTheme.typography.bodySmall)
+private fun LinkQualityCard(stats: cl.smartsense.smartsenseiot.domain.model.LinkStatistics) {
+    SectionCard(title = "Calidad del enlace", icon = Icons.Filled.NetworkCheck) {
+        KeyValueRow("Conectado", relativeTime(stats.connectedSinceMillis).replace("hace", "desde hace"))
+        KeyValueRow("Respuesta promedio", stats.averageRoundTripMillis?.let { "$it ms" } ?: "--")
+        KeyValueRow("Comandos confirmados", stats.commandSuccessRate?.let { "${it.toInt()} %" } ?: "--")
+        KeyValueRow("Reconexiones", stats.reconnections.toString())
+        KeyValueRow("Mensajes rechazados", stats.framesRejected.toString())
     }
 }

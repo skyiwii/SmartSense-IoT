@@ -121,6 +121,12 @@ class MeasurementSyncManager(
         enqueue(samples.map { (timestamp, r) -> r.toRecord(uid, deviceId, timestamp, fromBuffer = true) })
     }
 
+    /** Borra las mediciones pendientes del usuario (cierre definitivo de la cuenta). */
+    suspend fun clearLocal(uid: String) {
+        store.clear(uid)
+        refreshPendingCountNow(uid)
+    }
+
     fun requestSync() {
         if (syncJob?.isActive == true) return
         val uid = currentUid() ?: return

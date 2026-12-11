@@ -5,6 +5,7 @@ import cl.smartsense.smartsenseiot.data.bluetooth.protocol.AppCommand
 import cl.smartsense.smartsenseiot.data.bluetooth.protocol.CentralSecureSession
 import cl.smartsense.smartsenseiot.data.bluetooth.protocol.DeviceMessage
 import cl.smartsense.smartsenseiot.data.bluetooth.protocol.SspHandshake
+import cl.smartsense.smartsenseiot.data.bluetooth.protocol.WifiProvisioning
 import cl.smartsense.smartsenseiot.domain.automation.AutomationRules
 import cl.smartsense.smartsenseiot.domain.model.Actuator
 import cl.smartsense.smartsenseiot.domain.model.ActuatorState
@@ -168,6 +169,55 @@ class SimulatedDeviceTest {
         now += 2_000
         link.device.tick()
         assertFalse(link.device.identifying)
+    }
+
+    @Test
+    fun wifiCredentials_travelInChunksAndAreSaved() {
+        val link = Link()
+        link.connect()
+        WifiProvisioning.commands("MiCasa_5G", "ClaveSegura123").forEach { link.send(it) }
+        assertEquals(AckResult.OK, link.lastAck().result)
+        assertEquals("MiCasa_5G" to "ClaveSegura123", link.device.savedWifi)
+        assertTrue(link.lastState().flags.wifiConfigured)
+
+        link.send(WifiProvisioning.forget())
+        assertNull(link.device.savedWifi)
+    }
+
+    @Test
+    fun wifiValidation_rejectsShortPasswords() {
+        assertTrue(WifiProvisioning.commands("Red", "corta").isEmpty())
+        assertNull(WifiProvisioning.validate("Red abierta", ""))
+    }
+
+    @Test
+    fun incompleteWifiTransfer_isRejected() {
+        val link = Link()
+        link.connect()
+        val commands = WifiProvisioning.commands("MiCasa", "ClaveSegura123")
+        commands.drop(1).forEach { link.send(it) } // falta el primer fragmento
+        assertEquals(AckResult.BAD_VALUE, link.lastAck().result)
+        assertNull(link.device.savedWifi)
+    }
+
+    @Test
+    fun temperatureTest_appliesRealRulesOnlyInTestMode() {
+        val link = Link()
+        link.connect()
+        link.deliverToApp(link.device.onSensorReading(SensorReadings(24f, 50f, 60f)))
+        link.send(AppCommand.TestTemperature(38f, 10))
+        assertEquals(AckResult.NOT_ALLOWED_IN_MODE, link.lastAck().result)
+
+        link.send(AppCommand.SetMode(OperationMode.TEST))
+        link.send(AppCommand.TestTemperature(38f, 10))
+        val state = link.lastState()
+        assertTrue(state.flags.testTemperatureActive)
+        assertTrue(state.actuators.redLedOn && state.actuators.buzzerOn)
+
+        now += 10_000
+        link.deliverToApp(link.device.tick())
+        assertFalse(link.lastState().flags.testTemperatureActive)
+        assertEquals(ActuatorState.ALL_OFF, link.lastState().actuators)
     }
 
     @Test

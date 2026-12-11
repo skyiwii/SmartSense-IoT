@@ -67,6 +67,12 @@ object FrameType {
     const val TEST_ACTUATOR = 0x15
     /** Hace parpadear y sonar el dispositivo para que el usuario lo reconozca físicamente. */
     const val IDENTIFY = 0x16
+    /** Fragmento (6 bytes) de las credenciales WiFi, que viajan dentro del canal cifrado. */
+    const val WIFI_CHUNK = 0x17
+    /** Aplica las credenciales WiFi recibidas (largo total; 0 = olvidar la red). */
+    const val WIFI_APPLY = 0x18
+    /** Diagnóstico (solo modo PRUEBA): aplica las reglas con una temperatura de prueba por N segundos. */
+    const val TEST_TEMPERATURE = 0x19
 
     /** Largo exacto del contenido (en claro) de cada tipo cifrado; null si el tipo no existe. */
     fun payloadSize(type: Int): Int? = when (type) {
@@ -83,11 +89,14 @@ object FrameType {
         PING -> 1
         TEST_ACTUATOR -> 2
         IDENTIFY -> 1
+        WIFI_CHUNK -> 7
+        WIFI_APPLY -> 1
+        TEST_TEMPERATURE -> 3
         else -> null
     }
 
     fun isDeviceToApp(type: Int) = type in SENSOR..PONG
-    fun isAppToDevice(type: Int) = type in SET_MODE..IDENTIFY
+    fun isAppToDevice(type: Int) = type in SET_MODE..TEST_TEMPERATURE
 }
 
 enum class AuthFailReason(val code: Int) {
@@ -156,6 +165,21 @@ sealed interface AppCommand {
     data class Ping(val sequence: Int) : AppCommand
     data class TestActuator(val actuator: Actuator, val seconds: Int) : AppCommand
     data class Identify(val seconds: Int) : AppCommand
+
+    /** Fragmento [index] de las credenciales WiFi (siempre 6 bytes). */
+    class WifiChunk(val index: Int, val data: ByteArray) : AppCommand {
+        init {
+            require(index in 0..16) { "Índice de fragmento inválido" }
+            require(data.size == 6) { "Cada fragmento lleva 6 bytes" }
+        }
+        override fun equals(other: Any?) = other is WifiChunk && other.index == index && other.data.contentEquals(data)
+        override fun hashCode() = 31 * index + data.contentHashCode()
+        override fun toString() = "WifiChunk(index=$index)" // nunca se registra el contenido
+    }
+
+    data class WifiApply(val totalLength: Int) : AppCommand
+
+    data class TestTemperature(val celsius: Float, val seconds: Int) : AppCommand
 }
 
 /** Codificación binaria (big-endian) del contenido de los mensajes. */
@@ -194,6 +218,19 @@ object SspCodec {
 
         is AppCommand.Identify ->
             FrameType.IDENTIFY to byteArrayOf(command.seconds.coerceIn(1, 10).toByte())
+
+        is AppCommand.WifiChunk ->
+            FrameType.WIFI_CHUNK to (byteArrayOf(command.index.toByte()) + command.data)
+
+        is AppCommand.WifiApply ->
+            FrameType.WIFI_APPLY to byteArrayOf(command.totalLength.coerceIn(0, 255).toByte())
+
+        is AppCommand.TestTemperature -> {
+            val out = ByteArray(3)
+            putInt16(out, 0, encodeTemperature(command.celsius))
+            out[2] = command.seconds.coerceIn(1, 30).toByte()
+            FrameType.TEST_TEMPERATURE to out
+        }
     }
 
     /** Devuelve null si el contenido no es válido (valores fuera de rango, códigos desconocidos). */
@@ -239,6 +276,19 @@ object SspCodec {
             FrameType.IDENTIFY -> {
                 val seconds = u8(p, 0)
                 if (seconds !in 1..10) null else AppCommand.Identify(seconds)
+            }
+
+            FrameType.WIFI_CHUNK -> {
+                val index = u8(p, 0)
+                if (index > 16) null else AppCommand.WifiChunk(index, p.copyOfRange(1, 7))
+            }
+
+            FrameType.WIFI_APPLY -> AppCommand.WifiApply(u8(p, 0))
+
+            FrameType.TEST_TEMPERATURE -> {
+                val celsius = decodeTemperature(int16(p, 0))
+                val seconds = u8(p, 2)
+                if (celsius == null || seconds !in 1..30) null else AppCommand.TestTemperature(celsius, seconds)
             }
 
             else -> null
@@ -366,4 +416,41 @@ object SspCodec {
     fun uint32(b: ByteArray, i: Int): Long =
         (u8(b, i).toLong() shl 24) or (u8(b, i + 1).toLong() shl 16) or
                 (u8(b, i + 2).toLong() shl 8) or u8(b, i + 3).toLong()
+}
+
+/**
+ * Prepara las credenciales WiFi para enviarlas al dispositivo por el canal BLE cifrado.
+ * Formato: [largoSSID][SSID][largoClave][clave], en fragmentos de 6 bytes + un comando final.
+ */
+object WifiProvisioning {
+    const val MAX_SSID_BYTES = 32
+    const val MAX_PASSWORD_BYTES = 63
+
+    fun validate(ssid: String, password: String): String? {
+        val ssidBytes = ssid.toByteArray(Charsets.UTF_8).size
+        val passBytes = password.toByteArray(Charsets.UTF_8).size
+        return when {
+            ssid.isBlank() -> "Ingresa el nombre de la red WiFi."
+            ssidBytes > MAX_SSID_BYTES -> "El nombre de la red es demasiado largo."
+            passBytes in 1..7 -> "La clave WiFi debe tener al menos 8 caracteres (WPA2)."
+            passBytes > MAX_PASSWORD_BYTES -> "La clave WiFi es demasiado larga."
+            else -> null
+        }
+    }
+
+    /** Comandos a enviar en orden. Devuelve una lista vacía si los datos no son válidos. */
+    fun commands(ssid: String, password: String): List<AppCommand> {
+        if (validate(ssid, password) != null) return emptyList()
+        val s = ssid.toByteArray(Charsets.UTF_8)
+        val p = password.toByteArray(Charsets.UTF_8)
+        val blob = byteArrayOf(s.size.toByte()) + s + byteArrayOf(p.size.toByte()) + p
+        val chunks = (blob.size + 5) / 6
+        val padded = blob.copyOf(chunks * 6)
+        val total = blob.size
+        val result = (0 until chunks).map { i -> AppCommand.WifiChunk(i, padded.copyOfRange(i * 6, i * 6 + 6)) }
+        SspCrypto.wipe(s, p, blob, padded)
+        return result + AppCommand.WifiApply(total)
+    }
+
+    fun forget(): AppCommand = AppCommand.WifiApply(0)
 }

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import cl.smartsense.smartsenseiot.core.logging.SecureLog
 import cl.smartsense.smartsenseiot.data.repository.FirebaseAuthRepository
 import cl.smartsense.smartsenseiot.domain.auth.CredentialPolicy
+import cl.smartsense.smartsenseiot.domain.legal.LegalTexts
 import cl.smartsense.smartsenseiot.domain.repository.AuthRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +30,9 @@ class RegisterViewModel(
     fun onConfirmPasswordChange(value: String) =
         _uiState.update { it.copy(confirmPassword = value.take(128), errorMessage = null) }
 
+    fun onAcceptTermsChange(accepted: Boolean) =
+        _uiState.update { it.copy(acceptedTerms = accepted, errorMessage = null) }
+
     fun onRegisterClick() {
         val state = _uiState.value
         if (state.isLoading) return
@@ -36,6 +40,7 @@ class RegisterViewModel(
         val error = CredentialPolicy.validateName(state.name)
             ?: CredentialPolicy.validateEmail(state.email)
             ?: CredentialPolicy.validateNewPassword(state.password, state.confirmPassword, state.email)
+            ?: if (!state.acceptedTerms) "Debes aceptar los Términos de uso y la Política de privacidad." else null
 
         if (error != null) {
             _uiState.update { it.copy(errorMessage = error) }
@@ -48,7 +53,7 @@ class RegisterViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                authRepository.register(name, email, password)
+                authRepository.register(name, email, password, LegalTexts.TERMS_VERSION)
                 _uiState.update {
                     it.copy(isLoading = false, isRegistered = true, password = "", confirmPassword = "")
                 }

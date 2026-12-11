@@ -118,7 +118,10 @@ class SecureProtocolTest {
             AppCommand.SyncRequest,
             AppCommand.Ping(200),
             AppCommand.TestActuator(Actuator.BUZZER, 3),
-            AppCommand.Identify(5)
+            AppCommand.Identify(5),
+            AppCommand.WifiChunk(3, byteArrayOf(1, 2, 3, 4, 5, 6)),
+            AppCommand.WifiApply(40),
+            AppCommand.TestTemperature(37.5f, 15)
         )
         for (command in commands) {
             val sealed = app.seal(command)!!
@@ -222,6 +225,13 @@ class SecureProtocolTest {
         val name = SspHandshake.advertisedNameFor(psk)
         assertTrue(name.startsWith("SmartSense-"))
         assertEquals(SspHandshake.deviceIdFor(psk).take(4).uppercase(), name.removePrefix("SmartSense-"))
+    }
+
+    @Test
+    fun cloudCredentials_areDerivedFromCode() {
+        assertTrue(SspHandshake.deviceCloudEmail(psk).endsWith("@dispositivos.smartsense-iot.cl"))
+        assertEquals(32, SspHandshake.deviceCloudPassword(psk).length)
+        assertTrue(SspHandshake.deviceCloudPassword(psk) != SspHandshake.deviceCloudPassword(wrongPsk))
     }
 
     @Test

@@ -32,7 +32,8 @@ import kotlinx.coroutines.launch
  * (CentralSecureSession) y agrega la continuidad del servicio:
  *
  * - Autenticación mutua y cifrado de cada trama.
- * - Reconexión automática con espera exponencial (1, 2, 4, 8, 15, 30 s).
+ * - Reconexión automática SIN límite de intentos mientras la app esté abierta, con espera
+ *   creciente (1, 2, 4, 8, 15, 30, 60 s) para no gastar batería.
  * - Watchdog: PING periódico; sin respuesta en 20 s se considera el enlace perdido.
  * - Confirmación de cada comando (ACK) con tiempo de espera.
  * - Métricas de estabilidad (RTT, tramas rechazadas, reconexiones...).
@@ -374,7 +375,7 @@ class DeviceLinkController(
             it.copy(
                 status = status,
                 message = if (status == ConnectionStatus.RECONNECTING) {
-                    "Reconectando (intento $reconnectAttempt de $MAX_RECONNECT_ATTEMPTS)..."
+                    "Reconectando (intento $reconnectAttempt)..."
                 } else {
                     "Conectando con ${targetName ?: "el dispositivo"}..."
                 }
@@ -407,17 +408,6 @@ class DeviceLinkController(
     private fun scheduleReconnect(reason: String) {
         if (!wantsConnection) return
         reconnectAttempt++
-
-        if (reconnectAttempt > MAX_RECONNECT_ATTEMPTS) {
-            wantsConnection = false
-            _state.update {
-                it.copy(
-                    status = ConnectionStatus.DISCONNECTED,
-                    message = "No se pudo recuperar la conexión ($reason). Vuelve a conectar manualmente."
-                )
-            }
-            return
-        }
 
         val wait = BACKOFF_MILLIS[minOf(reconnectAttempt - 1, BACKOFF_MILLIS.lastIndex)]
         _state.update {
@@ -563,8 +553,7 @@ class DeviceLinkController(
     companion object {
         private const val TAG = "DeviceLink"
 
-        private val BACKOFF_MILLIS = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000)
-        const val MAX_RECONNECT_ATTEMPTS = 10
+        private val BACKOFF_MILLIS = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 60_000)
         private const val CONNECT_TIMEOUT_MILLIS = 20_000L
         private const val RECONNECT_SCAN_MILLIS = 8_000L
         private const val BLUETOOTH_POLL_MILLIS = 3_000L
@@ -578,7 +567,8 @@ class DeviceLinkController(
 
         /** Comandos cuyo resultado se informa al usuario. */
         val USER_VISIBLE_COMMANDS = setOf(
-            FrameType.SET_MODE, FrameType.SET_ACTUATORS, FrameType.SET_CONFIG, FrameType.TEST_ACTUATOR
+            FrameType.SET_MODE, FrameType.SET_ACTUATORS, FrameType.SET_CONFIG, FrameType.TEST_ACTUATOR,
+            FrameType.WIFI_CHUNK, FrameType.WIFI_APPLY, FrameType.TEST_TEMPERATURE
         )
     }
 }

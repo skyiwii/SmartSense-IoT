@@ -1,29 +1,50 @@
 rules_version = '2';
 
 // =====================================================================
-// SmartSense IoT - Reglas de seguridad de Cloud Firestore
+// SmartSense IoT v3 - Reglas de seguridad de Cloud Firestore
 // Publicar en: Consola de Firebase > Firestore Database > Reglas.
 //
 // - Denegar por defecto: todo lo que no se permite explícitamente se rechaza.
 // - Cada usuario solo accede a sus propios datos (usuarios/{uid}/...).
 // - Solo cuentas con el CORREO VERIFICADO acceden a los datos (excepto crear su perfil al registrarse).
-// - Un dispositivo solo puede estar vinculado a una cuenta (registro_dispositivos).
-// - Se validan tipos y rangos para impedir datos manipulados o basura.
-// ISO/IEC 27001 A.5.15 (control de acceso), A.8.3 (restricción de acceso a la información).
+// - Un dispositivo pertenece a una sola cuenta (registro_dispositivos).
+// - La telemetría (telemetria/{deviceId}) la leen solo su dueño y la escriben solo su dueño
+//   (relevo por Bluetooth desde la app) o la cuenta de nube del propio dispositivo (WiFi).
+// - Se validan tipos, claves y rangos para impedir datos manipulados.
+// ISO/IEC 27001 A.5.15, A.8.3 · ETSI EN 303 645 5.5 y 5.8 · OWASP IoT I3
 // =====================================================================
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function isSignedInAs(uid) {
-      return request.auth != null && request.auth.uid == uid;
+    function signedIn() {
+      return request.auth != null;
     }
 
     function isVerified() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isUser(uid) {
+      return signedIn() && request.auth.uid == uid;
     }
 
     function isOwner(uid) {
-      return isSignedInAs(uid) && isVerified();
+      return isUser(uid) && isVerified();
+    }
+
+    function registryPath(deviceId) {
+      return /databases/$(database)/documents/registro_dispositivos/$(deviceId);
+    }
+
+    function ownsDevice(deviceId) {
+      return isVerified() && exists(registryPath(deviceId)) &&
+             get(registryPath(deviceId)).data.owner == request.auth.uid;
+    }
+
+    // Cuenta de nube del propio dispositivo (la crea la app del dueño al vincularlo).
+    function isDeviceAccount(deviceId) {
+      return signedIn() && exists(registryPath(deviceId)) &&
+             get(registryPath(deviceId)).data.get('deviceUid', '') == request.auth.uid;
     }
 
     function optionalNumberIn(data, field, low, high) {
@@ -31,12 +52,27 @@ service cloud.firestore {
              (data[field] is number && data[field] >= low && data[field] <= high);
     }
 
-    function validMeasurement(d) {
-      return d.keys().hasOnly(['temperature', 'humidity', 'luminosity', 'timestamp', 'fromDeviceBuffer']) &&
-             d.timestamp is int &&
-             optionalNumberIn(d, 'temperature', -40, 125) &&
+    function validReadingValues(d) {
+      return optionalNumberIn(d, 'temperature', -40, 125) &&
              optionalNumberIn(d, 'humidity', 0, 100) &&
-             optionalNumberIn(d, 'luminosity', 0, 100);
+             optionalNumberIn(d, 'luminosity', 0, 100) &&
+             (!('origen' in d) || d.origen in ['app', 'dispositivo']);
+    }
+
+    function validReading(d) {
+      return d.keys().hasOnly(['temperature', 'humidity', 'luminosity', 'timestamp', 'origen']) &&
+             d.timestamp is int && validReadingValues(d);
+    }
+
+    function validCurrent(d) {
+      return d.keys().hasOnly(['temperature', 'humidity', 'luminosity', 'timestamp', 'origen',
+                               'greenLedOn', 'redLedOn', 'buzzerOn', 'mode']) &&
+             (!('timestamp' in d) || d.timestamp is int) &&
+             (!('mode' in d) || d.mode in ['AUTO', 'MANUAL', 'TEST']) &&
+             (!('greenLedOn' in d) || d.greenLedOn is bool) &&
+             (!('redLedOn' in d) || d.redLedOn is bool) &&
+             (!('buzzerOn' in d) || d.buzzerOn is bool) &&
+             validReadingValues(d);
     }
 
     function validConfiguration(d) {
@@ -50,13 +86,16 @@ service cloud.firestore {
              d.greenLedEnabled is bool && d.redLedEnabled is bool && d.buzzerEnabled is bool;
     }
 
-    // Perfil del usuario: el rol no puede auto-asignarse a otro valor que "usuario".
+    // Perfil: el rol no puede auto-asignarse; se registra la aceptación de los términos.
     match /usuarios/{uid} {
       allow read, delete: if isOwner(uid);
       // El perfil se crea al registrarse, antes de verificar el correo.
-      allow create, update: if isSignedInAs(uid) &&
-                               request.resource.data.keys().hasOnly(['nombre', 'correo', 'rol', 'creado']) &&
-                               request.resource.data.rol == 'usuario';
+      allow create, update: if isUser(uid) &&
+                               request.resource.data.keys().hasOnly(['nombre', 'correo', 'rol', 'creado',
+                                                                      'terminosVersion', 'terminosAceptadosEn']) &&
+                               request.resource.data.rol == 'usuario' &&
+                               request.resource.data.nombre is string &&
+                               request.resource.data.nombre.size() <= 60;
 
       match /configuracion/{docId} {
         allow read, delete: if isOwner(uid);
@@ -67,39 +106,37 @@ service cloud.firestore {
         allow read, delete: if isOwner(uid);
         allow write: if isOwner(uid) &&
                         request.resource.data.keys().hasOnly(['nombre', 'ultimaConexion']);
-
-        match /historial/{measurementId} {
-          allow read, delete: if isOwner(uid);
-          allow write: if isOwner(uid) && validMeasurement(request.resource.data);
-        }
-
-        match /mediciones/{docId} {
-          allow read: if isOwner(uid);
-          allow write: if isOwner(uid) && docId == 'actual' && validMeasurement(request.resource.data);
-        }
-
-        match /actuadores/{docId} {
-          allow read: if isOwner(uid);
-          allow write: if isOwner(uid) && docId == 'actual' &&
-                          request.resource.data.keys().hasOnly(['greenLedOn', 'redLedOn', 'buzzerOn', 'mode', 'timestamp']) &&
-                          request.resource.data.mode in ['AUTO', 'MANUAL', 'TEST'];
-        }
       }
     }
 
-    // Propiedad de dispositivos: un documento por dispositivo con su dueño.
-    // Leer un documento ajeno se niega: así la app sabe que pertenece a otra cuenta.
+    // Propiedad de dispositivos. Leer un registro ajeno se niega: así la app sabe que
+    // pertenece a otra cuenta.
     match /registro_dispositivos/{deviceId} {
       allow get: if isVerified() && (resource == null || resource.data.owner == request.auth.uid);
       allow create: if isVerified() &&
                        request.resource.data.keys().hasOnly(['owner', 'nombre', 'registrado']) &&
                        request.resource.data.owner == request.auth.uid;
       allow update: if isVerified() && resource.data.owner == request.auth.uid &&
-                       request.resource.data.owner == request.auth.uid;
+                       request.resource.data.owner == request.auth.uid &&
+                       request.resource.data.keys().hasOnly(['owner', 'nombre', 'registrado', 'deviceUid']);
       allow delete: if isVerified() && resource.data.owner == request.auth.uid;
     }
 
-    // Cualquier otra ruta (incluida la antigua "dispositivos/simulador_1") queda bloqueada.
+    // Telemetría del dispositivo.
+    match /telemetria/{deviceId}/lecturas/{intervalo} {
+      allow read, delete: if ownsDevice(deviceId);
+      allow create, update: if (ownsDevice(deviceId) || isDeviceAccount(deviceId)) &&
+                               validReading(request.resource.data);
+    }
+
+    match /telemetria/{deviceId}/estado/{docId} {
+      allow read, delete: if ownsDevice(deviceId);
+      allow create, update: if docId == 'actual' &&
+                               (ownsDevice(deviceId) || isDeviceAccount(deviceId)) &&
+                               validCurrent(request.resource.data);
+    }
+
+    // Cualquier otra ruta (incluidas las de versiones anteriores) queda bloqueada.
     match /{document=**} {
       allow read, write: if false;
     }

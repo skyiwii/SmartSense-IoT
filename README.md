@@ -11,38 +11,29 @@ El proyecto contempla dos componentes principales:
 - **Aplicación Android:** interfaz de usuario para visualizar mediciones, administrar dispositivos y enviar instrucciones de control.
 - **Dispositivo IoT:** Arduino UNO R4 WiFi encargado de obtener las mediciones de los sensores, procesar reglas de funcionamiento y controlar los actuadores.
 
-La comunicación entre ambos componentes se realiza mediante Bluetooth Low Energy (BLE).
+El dispositivo se comunica con la app por Bluetooth Low Energy (BLE) cifrado y, cuando tiene internet, envía sus mediciones directamente a Firebase por WiFi.
 
-## Arquitectura
+## Arquitectura (versión 3.0)
 
 ```text
-┌─────────────────────────────┐
-│       Aplicación Android    │
-│                             │
-│     Kotlin + Jetpack Compose│
-│                             │
-│  Dashboard / Control / BLE  │
-└──────────────┬──────────────┘
-               │
-               │ Bluetooth Low Energy
-               │
-┌──────────────▼──────────────┐
-│       Arduino UNO R4 WiFi   │
-│                             │
-│       Firmware C++          │
-│                             │
-│  ┌─────────┐  ┌───────────┐  │
-│  │ Sensores│  │Actuadores│  │
-│  └─────────┘  └───────────┘  │
-└─────────────────────────────┘
-               │
-               ▼
-       Firebase
-  Autenticación y persistencia
-  de información de la aplicación
+┌───────────────────────────────┐        HTTPS         ┌──────────────────────────┐
+│        App Android            │◄────────────────────►│ Firebase                 │
+│  Kotlin + Jetpack Compose     │  usuario verificado  │  Authentication          │
+│  Lectura en vivo y control    │                      │  Cloud Firestore         │
+└──────────────┬────────────────┘                      └────────────▲─────────────┘
+               │ Bluetooth LE cifrado (SSP v1)                      │ HTTPS (WiFi, cada 5 min,
+┌──────────────▼────────────────┐                                   │ cuenta propia del dispositivo)
+│ Arduino UNO R4 WiFi           │───────────────────────────────────┘
+│ DHT21 + LDR · LED · buzzer    │  Bluetooth y WiFi por turnos (una sola radio)
+└───────────────────────────────┘
 ```
 
-Firebase se utiliza como servicio de backend para la autenticación y la persistencia de información de la aplicación. La comunicación entre el Arduino y el teléfono se realiza directamente mediante BLE.
+* Cerca del dispositivo la app lee por Bluetooth y sube los datos a la nube.
+* Lejos del dispositivo, el propio dispositivo sube sus datos por WiFi y la app muestra lo último en la nube.
+* Si se corta cualquier conexión, ambos reintentan sin límite; las reglas siguen funcionando en el dispositivo.
+
+Documentación: `CHANGELOG.md` (lista de cambios), `docs/DOCUMENTACION_TECNICA.md`,
+`docs/INSTALACION.md` y `docs/MANUAL_DEL_USUARIO.md` (instrucciones para quien compra el dispositivo).
 
 ## Tecnologías utilizadas
 
@@ -70,13 +61,13 @@ El diseño contempla los siguientes componentes:
 | Componente | Función |
 |---|---|
 | Arduino UNO R4 WiFi | Unidad de procesamiento y comunicación |
-| DHT22 / DHT11 | Medición de temperatura y humedad |
+| DHT21 (AM2301) | Medición de temperatura y humedad |
 | LDR | Medición de luminosidad |
 | LED verde | Indicador de estado normal |
 | LED rojo | Indicador de advertencia |
 | Buzzer | Alarma sonora |
 
-**Nota:** el tipo de sensor DHT debe coincidir con la configuración del firmware y el componente físico instalado.
+Conexiones y correcciones de hardware (límite de 8 mA por pin): ver `arduino/README.md`.
 
 ## Funcionalidades
 
@@ -161,7 +152,7 @@ El código de emparejamiento debe cumplir los requisitos de longitud y composici
 
 ## Estado del proyecto
 
-SmartSense IoT se encuentra en desarrollo e integración.
+Versión 3.0.0: lista para consumidores (ver `CHANGELOG.md`). Pendiente: validar en el circuito físico los turnos Bluetooth/WiFi y medir el consumo real.
 
 Los componentes de la aplicación Android y el firmware Arduino se trabajan como partes de un mismo sistema. La integración debe validarse mediante pruebas de comunicación, recepción de mediciones, control de actuadores, autenticación y recuperación ante desconexiones.
 
@@ -171,4 +162,4 @@ Desarrollar una solución IoT que permita supervisar variables ambientales y con
 
 ---
 
-**Repositorio:** [SmartSense-IoT](https://github.com/skyiwii/SmartSense-IoT)
+**Repositorio:** [SmartSense-IoT](https://github.com/skyiwii/SmartSense-IoT)

@@ -92,18 +92,34 @@ data class ActuatorState(
 data class DeviceFlags(
     val sensorFault: Boolean = false,
     val bufferedDataAvailable: Boolean = false,
-    val failSafeActive: Boolean = false
+    val failSafeActive: Boolean = false,
+    /** El dispositivo tiene una red WiFi guardada. */
+    val wifiConfigured: Boolean = false,
+    /** La última subida directa del dispositivo a Firebase funcionó. */
+    val cloudSyncOk: Boolean = false,
+    /** El dispositivo está reintentando subir a Firebase (red o cuenta con problemas). */
+    val cloudError: Boolean = false,
+    /** Diagnóstico activo: la temperatura informada es un valor de PRUEBA, no real. */
+    val testTemperatureActive: Boolean = false
 ) {
     fun toBits(): Int =
         (if (sensorFault) 0x01 else 0) or
                 (if (bufferedDataAvailable) 0x02 else 0) or
-                (if (failSafeActive) 0x04 else 0)
+                (if (failSafeActive) 0x04 else 0) or
+                (if (wifiConfigured) 0x08 else 0) or
+                (if (cloudSyncOk) 0x10 else 0) or
+                (if (cloudError) 0x20 else 0) or
+                (if (testTemperatureActive) 0x40 else 0)
 
     companion object {
         fun fromBits(bits: Int) = DeviceFlags(
             sensorFault = bits and 0x01 != 0,
             bufferedDataAvailable = bits and 0x02 != 0,
-            failSafeActive = bits and 0x04 != 0
+            failSafeActive = bits and 0x04 != 0,
+            wifiConfigured = bits and 0x08 != 0,
+            cloudSyncOk = bits and 0x10 != 0,
+            cloudError = bits and 0x20 != 0,
+            testTemperatureActive = bits and 0x40 != 0
         )
     }
 }
@@ -192,7 +208,15 @@ data class MeasurementRecord(
     /** true si la medición proviene del búfer del microcontrolador (tomada sin conexión). */
     val fromDeviceBuffer: Boolean = false
 ) {
-    /** Identificador determinista: reintentar la subida nunca duplica documentos. */
+    /**
+     * Identificador determinista = intervalo de 5 minutos de la medición. La app y el
+     * dispositivo (por WiFi) usan la misma regla, así que reintentar o subir desde ambos
+     * lados nunca duplica documentos.
+     */
     val documentId: String
-        get() = "$timestamp"
+        get() = (timestamp / HISTORY_BUCKET_MILLIS).toString()
+
+    companion object {
+        const val HISTORY_BUCKET_MILLIS = 5 * 60_000L
+    }
 }

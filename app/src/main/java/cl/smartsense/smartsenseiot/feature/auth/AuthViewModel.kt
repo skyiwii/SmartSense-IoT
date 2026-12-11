@@ -31,6 +31,60 @@ class AuthViewModel(
         // Una sesión antigua sin verificar (versiones previas de la app) se cierra.
         if (authRepository.currentUserId() == null) {
             viewModelScope.launch { runCatching { authRepository.signOut() } }
+        } else {
+            loadUserName()
+        }
+    }
+
+    private fun loadUserName() {
+        viewModelScope.launch {
+            val name = try {
+                authRepository.currentUserName()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            _uiState.update { it.copy(userName = name?.trim()?.take(40)) }
+        }
+    }
+
+    fun currentEmail(): String? = authRepository.currentUserEmail()
+
+    /**
+     * Eliminación de cuenta en dos pasos: [confirmPassword] confirma la identidad;
+     * luego se borran los datos (IoTViewModel) y por último [deleteAccount] borra la cuenta.
+     */
+    fun confirmPassword(password: String, onResult: (String?) -> Unit) {
+        if (password.isBlank()) return onResult("Ingresa tu contraseña.")
+        viewModelScope.launch {
+            val error = try {
+                authRepository.reauthenticate(password)
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SecureLog.w(TAG, "Reautenticación fallida", e)
+                "La contraseña no es correcta."
+            }
+            onResult(error)
+        }
+    }
+
+    fun deleteAccount(onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            val error = try {
+                authRepository.deleteCurrentUser()
+                authRepository.signOut()
+                _uiState.value = AuthUiState(infoMessage = "Tu cuenta y todos sus datos fueron eliminados.")
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SecureLog.w(TAG, "No se pudo eliminar la cuenta", e)
+                "Tus datos se borraron, pero no se pudo cerrar la cuenta. Inicia sesión e inténtalo de nuevo."
+            }
+            onResult(error)
         }
     }
 
@@ -72,6 +126,7 @@ class AuthViewModel(
                 _uiState.update {
                     it.copy(isLoading = false, isLoggedIn = true, password = "", needsEmailVerification = false)
                 }
+                loadUserName()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: EmailNotVerifiedException) {

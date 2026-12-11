@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Settings
@@ -41,6 +42,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import cl.smartsense.smartsenseiot.feature.auth.AuthViewModel
+import cl.smartsense.smartsenseiot.feature.dashboard.AboutScreen
 import cl.smartsense.smartsenseiot.feature.auth.LoginScreen
 import cl.smartsense.smartsenseiot.feature.auth.RegisterScreen
 import cl.smartsense.smartsenseiot.feature.auth.RegisterViewModel
@@ -60,7 +62,8 @@ private val PROTECTED_ROUTES = setOf(
     AppDestination.Connections.route,
     AppDestination.Settings.route,
     AppDestination.Manual.route,
-    AppDestination.Test.route
+    AppDestination.Test.route,
+    AppDestination.About.route
 )
 
 @Composable
@@ -130,16 +133,23 @@ fun SmartSenseNavHost() {
                 Text(
                     text = "SmartSense IoT",
                     style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.padding(20.dp)
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp)
+                )
+                Text(
+                    text = authState.userName?.let { "Hola, $it" } ?: "Monitoreo ambiental",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp)
                 )
                 HorizontalDivider()
 
-                DrawerItem("Panel principal", Icons.Default.Home, AppDestination.Dashboard, currentRoute, ::navigateFromDrawer)
-                DrawerItem("Historial de datos", Icons.Default.History, AppDestination.History, currentRoute, ::navigateFromDrawer)
-                DrawerItem("Conexiones", Icons.Default.Bluetooth, AppDestination.Connections, currentRoute, ::navigateFromDrawer)
-                DrawerItem("Modo manual", Icons.Default.Tune, AppDestination.Manual, currentRoute, ::navigateFromDrawer)
-                DrawerItem("Modo de pruebas", Icons.Default.Science, AppDestination.Test, currentRoute, ::navigateFromDrawer)
+                DrawerItem("Inicio", Icons.Default.Home, AppDestination.Dashboard, currentRoute, ::navigateFromDrawer)
+                DrawerItem("Historial", Icons.Default.History, AppDestination.History, currentRoute, ::navigateFromDrawer)
+                DrawerItem("Mi dispositivo", Icons.Default.Bluetooth, AppDestination.Connections, currentRoute, ::navigateFromDrawer)
+                DrawerItem("Control manual", Icons.Default.Tune, AppDestination.Manual, currentRoute, ::navigateFromDrawer)
+                DrawerItem("Pruebas y diagnóstico", Icons.Default.Science, AppDestination.Test, currentRoute, ::navigateFromDrawer)
                 DrawerItem("Configuración", Icons.Default.Settings, AppDestination.Settings, currentRoute, ::navigateFromDrawer)
+                DrawerItem("Acerca de", Icons.Default.Info, AppDestination.About, currentRoute, ::navigateFromDrawer)
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
@@ -155,6 +165,7 @@ fun SmartSenseNavHost() {
         Box(modifier = Modifier.fillMaxSize()) {
             SmartSenseGraph(
                 navController = navController,
+                userName = authState.userName,
                 authViewModel = authViewModel,
                 iotViewModel = iotViewModel,
                 onMenuClick = { scope.launch { drawerState.open() } },
@@ -189,6 +200,7 @@ private fun DrawerItem(
 @Composable
 private fun SmartSenseGraph(
     navController: NavHostController,
+    userName: String?,
     authViewModel: AuthViewModel,
     iotViewModel: IoTViewModel,
     onMenuClick: () -> Unit,
@@ -230,39 +242,56 @@ private fun SmartSenseGraph(
 
         composable(AppDestination.Dashboard.route) {
             DashboardScreen(
-                onLogoutClick = onLogout,
+                userName = userName,
                 onMenuClick = onMenuClick,
                 iotViewModel = iotViewModel,
                 onManualClick = { navController.navigate(AppDestination.Manual.route) { launchSingleTop = true } },
                 onTestClick = { navController.navigate(AppDestination.Test.route) { launchSingleTop = true } },
                 onSettingsClick = { navController.navigate(AppDestination.Settings.route) { launchSingleTop = true } },
                 onConnectionsClick = { navController.navigate(AppDestination.Connections.route) { launchSingleTop = true } },
-                onHistoryClick = { navController.navigate(AppDestination.History.route) { launchSingleTop = true } }
+                onHistoryClick = { navController.navigate(AppDestination.History.route) { launchSingleTop = true } },
+                onAboutClick = { navController.navigate(AppDestination.About.route) { launchSingleTop = true } }
             )
         }
 
+        val toConnections = { navController.navigate(AppDestination.Connections.route) { launchSingleTop = true } }
+
         composable(AppDestination.Connections.route) {
-            ConnectionsScreen(
+            ConnectionsScreen(onBackClick = { navController.popBackStack() }, iotViewModel = iotViewModel)
+        }
+
+        composable(AppDestination.Manual.route) {
+            ManualModeScreen(
                 onBackClick = { navController.popBackStack() },
-                onOpenSecuritySettings = { navController.navigate(AppDestination.Settings.route) { launchSingleTop = true } },
+                onConnectionsClick = toConnections,
                 iotViewModel = iotViewModel
             )
         }
 
-        composable(AppDestination.Manual.route) {
-            ManualModeScreen(onBackClick = { navController.popBackStack() }, iotViewModel = iotViewModel)
-        }
-
         composable(AppDestination.Test.route) {
-            TestModeScreen(onBackClick = { navController.popBackStack() }, iotViewModel = iotViewModel)
+            TestModeScreen(
+                onBackClick = { navController.popBackStack() },
+                onConnectionsClick = toConnections,
+                iotViewModel = iotViewModel
+            )
         }
 
         composable(AppDestination.Settings.route) {
-            SettingsScreen(onBackClick = { navController.popBackStack() }, iotViewModel = iotViewModel)
+            SettingsScreen(
+                onBackClick = { navController.popBackStack() },
+                onAboutClick = { navController.navigate(AppDestination.About.route) { launchSingleTop = true } },
+                onLogout = onLogout,
+                iotViewModel = iotViewModel,
+                authViewModel = authViewModel
+            )
         }
 
         composable(AppDestination.History.route) {
             HistoryScreen(onBackClick = { navController.popBackStack() }, iotViewModel = iotViewModel)
+        }
+
+        composable(AppDestination.About.route) {
+            AboutScreen(onBackClick = { navController.popBackStack() })
         }
     }
 }

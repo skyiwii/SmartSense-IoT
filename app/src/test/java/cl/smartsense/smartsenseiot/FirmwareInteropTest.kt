@@ -5,6 +5,7 @@ import cl.smartsense.smartsenseiot.data.bluetooth.protocol.AppCommand
 import cl.smartsense.smartsenseiot.data.bluetooth.protocol.CentralSecureSession
 import cl.smartsense.smartsenseiot.data.bluetooth.protocol.DeviceMessage
 import cl.smartsense.smartsenseiot.data.bluetooth.protocol.SspHandshake
+import cl.smartsense.smartsenseiot.data.bluetooth.protocol.WifiProvisioning
 import cl.smartsense.smartsenseiot.domain.model.Actuator
 import cl.smartsense.smartsenseiot.domain.model.ActuatorState
 import cl.smartsense.smartsenseiot.domain.model.IoTConfiguration
@@ -32,6 +33,8 @@ class FirmwareInteropTest {
         val r = p.inputStream.bufferedReader()
         var status = listOf<Int>()
         var text = ""
+        var text2 = ""
+        var lastBytes = ByteArray(0)
         fun cmd(c: String): List<ByteArray> {
             w.write(c + "\n"); w.flush()
             val out = mutableListOf<ByteArray>()
@@ -41,6 +44,8 @@ class FirmwareInteropTest {
                 if (line.startsWith("N ")) out += hex(line.substring(2))
                 if (line.startsWith("P ")) out += hex(line.substring(2))
                 if (line.startsWith("I ")) text = line.substring(2)
+                if (line.startsWith("C ")) text2 = line.substring(2)
+                if (line.startsWith("W ")) lastBytes = hex(line.substring(2))
                 if (line.startsWith("S ")) status = line.substring(2).split(" ").map { it.toInt() }
             }
             return out
@@ -141,6 +146,32 @@ class FirmwareInteropTest {
         assertEquals(1, emu.status[5])
         emu.cmd("advance 2000"); emu.cmd("tick")
         assertEquals(0, emu.status[5])
+        emu.close()
+    }
+
+    @Test fun cloudPassword_wifiProvisioning_andTemperatureTest() {
+        val emu = Emu(code, emulator ?: return)
+        val psk = SspHandshake.derivePairingKey(code)
+        emu.cmd("cloudpass")
+        assertEquals(SspHandshake.deviceCloudPassword(psk), emu.text2)
+
+        val app = CentralSecureSession(psk)
+        val rx = mutableListOf<DeviceMessage>()
+        emu.handshake(app, rx)
+        WifiProvisioning.commands("Laboratorio-IoT", "ClaveWifi2026").forEach { emu.send(app, it, rx) }
+        assertEquals(AckResult.OK, rx.filterIsInstance<DeviceMessage.Ack>().last().result)
+        emu.cmd("wifi")
+        val blob = String(emu.lastBytes, Charsets.UTF_8)
+        assertTrue(blob.contains("Laboratorio-IoT") && blob.contains("ClaveWifi2026"))
+
+        emu.cmd("readings 240 50 60 1")
+        emu.send(app, AppCommand.SetMode(OperationMode.TEST), rx)
+        emu.send(app, AppCommand.TestTemperature(38f, 5), rx)
+        assertEquals(6, emu.status[0])          // LED rojo + buzzer: reglas reales con 38 °C
+        assertEquals(1, emu.status[6])
+        emu.cmd("advance 5000"); emu.cmd("tick")
+        assertEquals(0, emu.status[0])
+        assertEquals(0, emu.status[6])
         emu.close()
     }
 
