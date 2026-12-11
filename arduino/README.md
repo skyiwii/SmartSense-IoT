@@ -106,8 +106,3 @@ LED integrado: encendido = enlace autenticado · apagado = sin conexión · parp
 
 ### Probar el núcleo en el PC
 
-```bash
-g++ -std=c++17 -I SmartSenseArduino SmartSenseArduino/ss_crypto.cpp SmartSenseArduino/ss_protocol.cpp \
-    SmartSenseArduino/ss_device.cpp SmartSenseArduino/ss_cloud_core.cpp test/host_emulator.cpp -o test/host_emulator
-./test/host_emulator selftest
-```
